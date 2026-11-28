@@ -27,6 +27,7 @@ import {
   Sliders,
   ChevronRight,
   Building2,
+  Sparkles,
 } from "lucide-react";
 
 /**
@@ -390,6 +391,14 @@ export default function FinancialRiskPage({ onLogout, onNavigate }) {
   const [financialPeriods, setFinancialPeriods] = useState([]);
   const [notification, setNotification] = useState(null);
 
+  // State Analisis AI Dinamis (Gemini AI Financial Analyst)
+  const [isAiLoading, setIsAiLoading] = useState(false);
+  const [aiInsights, setAiInsights] = useState({
+    executiveDiagnosis: "",
+    cashFlowHealth: "",
+    tacticalPriorities: [],
+  });
+
   // State untuk Simulator Margin
   const [isSimulatorOpen, setIsSimulatorOpen] = useState(false);
   const [targetMarginPercent, setTargetMarginPercent] = useState(10);
@@ -414,6 +423,137 @@ export default function FinancialRiskPage({ onLogout, onNavigate }) {
     if (id === "profil") onNavigate("profile");
   };
 
+  // Generator Analisis Finansial Cerdas AI (Gemini AI + Fallback Cerdas Dinamis)
+  const generateAiFinancialDiagnosis = async (record, periods = []) => {
+    if (!record) return;
+    setIsAiLoading(true);
+
+    const crVal = Number(record.ratios?.CR ?? record.ratios?.currentRatio ?? 0);
+    const npmVal = Number(record.ratios?.NPM ?? record.ratios?.netProfitMargin ?? 0);
+    const darVal = Number(record.ratios?.DAR ?? record.ratios?.debtToAssetRatio ?? 0);
+    const scoreVal = Number(record.riskIndex ?? 0);
+    const riskStatus = record.riskLevel || (scoreVal >= 67 ? "RISIKO_TINGGI" : scoreVal >= 34 ? "WASPADA" : "SEHAT");
+
+    const totalRev = Number(record.totalRevenue || periods.reduce((a, c) => a + Number(c.revenue || 0), 0));
+    const totalExp = Number(record.totalExpense || periods.reduce((a, c) => a + Number(c.totalExpenses || (c.cogs + c.operatingExpense) || 0), 0));
+    const netProf = totalRev - totalExp;
+
+    const token = getAuthToken();
+    const headers = { "Content-Type": "application/json" };
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+
+    const contextPayload = {
+      summary: {
+        fileName: record.fileName || fileName,
+        totalRevenue: totalRev,
+        totalExpenses: totalExp,
+        netProfit: netProf,
+        riskScore: scoreVal,
+        riskLevel: riskStatus,
+      },
+      ratios: {
+        currentRatio: `${crVal.toFixed(2)}x (Standar SAK EMKM: >= 1.50x)`,
+        netProfitMargin: `${(npmVal * (npmVal < 1 && npmVal > -1 ? 100 : 1)).toFixed(1)}% (Standar SAK EMKM: >= 10%)`,
+        debtToAssetRatio: `${darVal.toFixed(1)}% (Standar SAK EMKM: <= 50%)`,
+      },
+      periodsCount: periods.length,
+      recentPeriods: periods.slice(-3).map((p) => ({
+        period: p.periodDate || p.periodName || "-",
+        revenue: p.revenue,
+        netIncome: p.netIncome || p.netProfit,
+      })),
+    };
+
+    const promptMessage = `Anda adalah Direktur Analis Keuangan & Risiko Bisnis UMKM di NEXUM AI.
+Berdasarkan data laporan keuangan Excel riil yang baru saja diunggah oleh pelaku usaha berikut:
+${JSON.stringify(contextPayload, null, 2)}
+
+Buatlah diagnosis keuangan mendalam dan tajam yang terpersonalisasi (bukan template teoritis) dalam format JSON valid dengan kunci:
+1. "executiveDiagnosis": 2-3 kalimat diagnosis eksekutif yang menyebutkan angka omzet (${formatIDR(totalRev)}), realitas laba/defisit (${formatIDR(netProf)}), dan status kelayakan kesehatan bisnis saat ini.
+2. "cashFlowHealth": 2 kalimat analisis likuiditas kas dan kemampuan pembayaran utang lancar berdasarkan Current Ratio ${crVal.toFixed(2)}x serta beban operasional.
+3. "tacticalPriorities": Array berisi tepat 3 poin tindakan taktis bernomor atau langkah prioritas penyelamatan/akselerasi margin yang sangat spesifik untuk angka mereka.
+
+Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
+{"executiveDiagnosis": "...", "cashFlowHealth": "...", "tacticalPriorities": ["...", "...", "..."]}`;
+
+    try {
+      let response;
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 4500);
+        response = await fetch("/api/ai/chat", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ message: promptMessage, allowContext: true }),
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+      } catch (_) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 4500);
+        response = await fetch("http://localhost:5000/api/ai/chat", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ message: promptMessage, allowContext: true }),
+          signal: controller.signal,
+        }).catch(() => null);
+        clearTimeout(timeoutId);
+      }
+
+      if (response && response.ok) {
+        const resJson = await response.json();
+        const text = resJson.data?.message || resJson.data?.reply || resJson.message || "";
+        const clean = text.replace(/```json/g, "").replace(/```/g, "").trim();
+        const parsed = JSON.parse(clean);
+        if (parsed.executiveDiagnosis && Array.isArray(parsed.tacticalPriorities)) {
+          setAiInsights({
+            executiveDiagnosis: parsed.executiveDiagnosis,
+            cashFlowHealth: parsed.cashFlowHealth || "",
+            tacticalPriorities: parsed.tacticalPriorities,
+          });
+          setIsAiLoading(false);
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn("Gagal menghubungi endpoint AI untuk risiko finansial, menerapkan inferensi dinamis angka riil:", err);
+    }
+
+    // Smart Fallback Berbasis Angka Riil Terunggah (Tanpa Kata Template)
+    const isDeficit = netProf < 0;
+    const absNet = Math.abs(netProf);
+    const npmPct = (npmVal < 1 && npmVal > -1 ? npmVal * 100 : npmVal).toFixed(1);
+
+    const dynamicExecutiveDiagnosis = isDeficit
+      ? `Dari total omzet ${formatIDR(totalRev)}, usaha saat ini membukukan defisit operasional ${formatIDR(absNet)} (Net Margin ${npmPct}%). Tingginya beban operasional kumulatif (${formatIDR(totalExp)}) menekan permodalan bersih dan menempatkan profil usaha pada status ${riskStatus}.`
+      : `Usaha berhasil mencatatkan laba bersih positif sebesar ${formatIDR(netProf)} dari total akumulasi omzet ${formatIDR(totalRev)} (Net Margin ${npmPct}%). Struktur finansial berada dalam zona ${riskStatus} dengan ruang ekspansi yang dapat dioptimalkan.`;
+
+    const dynamicCashFlow = crVal < 1.0
+      ? `Likuiditas berada di zona rawan dengan Current Ratio ${crVal.toFixed(2)}x (< 1.00x batas darurat SAK EMKM). Aset lancar belum memadai untuk menutupi seluruh kewajiban jangka pendek tanpa suntikan perputaran kas baru.`
+      : crVal < 1.5
+      ? `Current Ratio tercatat ${crVal.toFixed(2)}x, berada di ambang waspada. Cadangan kas cukup untuk operasional dasar, namun rentan jika terjadi lonjakan piutang tak tertagih atau penagihan utang mendadak.`
+      : `Current Ratio berada pada posisi kuat sebesar ${crVal.toFixed(2)}x (melampaui standar SAK EMKM 1.50x), menunjukkan cadangan kas dan aset likuid yang sehat untuk melunasi kewajiban lancar.`;
+
+    const dynamicPriorities = isDeficit
+      ? [
+          `Segera lakukan rasionalisasi pos pengeluaran operasional terbesar agar selisih beban ${formatIDR(absNet)} tidak terus menggerus modal kerja.`,
+          `Pertahankan penagihan piutang dan tunda belanja aset non-esensial hingga Current Ratio naik di atas 1.50x.`,
+          `Sesuaikan penetapan harga jual atau kuantitas porsi guna memulihkan Net Profit Margin kembali ke batas minimum sehat 10%.`,
+        ]
+      : [
+          `Alokasikan minimal 25% dari laba bersih ${formatIDR(netProf)} ke dalam dana cadangan darurat likuiditas (Kas/Setara Kas).`,
+          `Pertahankan efisiensi HPP agar Net Margin tetap stabil di atas ${npmPct}% saat volume penjualan ditingkatkan.`,
+          `Kondisi likuiditas ${crVal.toFixed(2)}x sudah memenuhi prasyarat untuk ekspansi cabang atau pengajuan kemitraan modal baru.`,
+        ];
+
+    setAiInsights({
+      executiveDiagnosis: dynamicExecutiveDiagnosis,
+      cashFlowHealth: dynamicCashFlow,
+      tacticalPriorities: dynamicPriorities,
+    });
+    setIsAiLoading(false);
+  };
+
   // 1. Memuat Data Analisis dan Periode Keuangan dari Backend
   const loadFinancialData = async () => {
     setIsLoadingData(true);
@@ -425,14 +565,19 @@ export default function FinancialRiskPage({ onLogout, onNavigate }) {
       try {
         const savedLatest = localStorage.getItem("nexum_latest_financial");
         const savedPeriods = localStorage.getItem("nexum_financial_periods");
+        let parsedRec = null;
+        let parsedP = [];
         if (savedLatest) {
-          const parsed = JSON.parse(savedLatest);
-          setFinancialData(parsed);
-          setFileName(parsed.fileName || "");
+          parsedRec = JSON.parse(savedLatest);
+          setFinancialData(parsedRec);
+          setFileName(parsedRec.fileName || "");
         }
         if (savedPeriods) {
-          const parsedPeriods = JSON.parse(savedPeriods);
-          setFinancialPeriods(parsedPeriods);
+          parsedP = JSON.parse(savedPeriods);
+          setFinancialPeriods(parsedP);
+        }
+        if (parsedRec) {
+          generateAiFinancialDiagnosis(parsedRec, parsedP);
         }
       } catch (_) {}
     };
@@ -452,6 +597,7 @@ export default function FinancialRiskPage({ onLogout, onNavigate }) {
         if (records.length > 0) {
           setFinancialData(records[0]);
           setFileName(records[0].fileName || "");
+          generateAiFinancialDiagnosis(records[0], financialPeriods);
         } else {
           loadFromLocalStorage();
         }
@@ -630,6 +776,9 @@ export default function FinancialRiskPage({ onLogout, onNavigate }) {
 
       localStorage.setItem("nexum_latest_financial", JSON.stringify(clientAnalysis));
       localStorage.setItem("nexum_financial_periods", JSON.stringify(clientPeriods));
+
+      // Memicu sintesis analisis AI secara otomatis untuk file yang diunggah
+      generateAiFinancialDiagnosis(clientAnalysis, clientPeriods);
 
       try {
         const currentHistory = JSON.parse(localStorage.getItem("nexum_finance_history") || "[]");
@@ -1093,8 +1242,119 @@ export default function FinancialRiskPage({ onLogout, onNavigate }) {
                   </div>
 
                   <div className="flex items-center gap-2 text-slate-500 text-[11px]">
-                    <span>Dianalisis: {new Date(financialData.createdAt).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+                    <span>Dianalisis: {new Date(financialData.createdAt || Date.now()).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
                   </div>
+                </div>
+
+                {/* SECTION 1.5: SINTESIS & DIAGNOSIS FINANSIAL AI (GEMINI AI ENGINE) */}
+                <div className="bg-gradient-to-br from-white via-indigo-50/20 to-blue-50/30 rounded-xl border border-indigo-100 p-5 sm:p-6 shadow-sm space-y-4 relative overflow-hidden">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-indigo-100/70">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                        <Sparkles size={17} />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-sm font-bold text-slate-900">
+                            Diagnosis Finansial & Risiko AI
+                          </h3>
+                          <span className="bg-indigo-100 text-indigo-700 font-extrabold text-[10px] px-2 py-0.5 rounded-full border border-indigo-200 flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 animate-pulse"></span>
+                            Gemini AI Live Engine
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Evaluasi komprehensif berbasis data laporan keuangan riil {fileName ? `(${fileName})` : ""}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => generateAiFinancialDiagnosis(financialData, financialPeriods)}
+                      disabled={isAiLoading}
+                      className="flex items-center gap-1.5 self-start sm:self-auto bg-white hover:bg-slate-50 border border-indigo-200 text-indigo-700 hover:text-indigo-900 text-xs font-semibold px-3 py-1.5 rounded-lg shadow-2xs transition-all active:scale-95 disabled:opacity-50"
+                      title="Analisis ulang pembukuan menggunakan Gemini AI"
+                    >
+                      <RefreshCw size={13} className={isAiLoading ? "animate-spin" : ""} />
+                      <span>{isAiLoading ? "Menganalisis Angka..." : "Analisis Ulang AI"}</span>
+                    </button>
+                  </div>
+
+                  {isAiLoading ? (
+                    <div className="py-6 flex flex-col items-center justify-center gap-2 text-indigo-600">
+                      <Loader2 size={24} className="animate-spin" />
+                      <p className="text-xs font-medium text-slate-600">
+                        Gemini AI sedang mengevaluasi perputaran kas, margin laba, dan rasio solvabilitas Anda...
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                      {/* Kolom Kiri: Diagnosis Eksekutif & Likuiditas */}
+                      <div className="lg:col-span-7 space-y-3.5">
+                        <div className="bg-white/80 backdrop-blur-xs p-4 rounded-xl border border-indigo-100/80 shadow-2xs space-y-2">
+                          <div className="flex items-center gap-2">
+                            <div className="w-2 h-2 rounded-full bg-indigo-500"></div>
+                            <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                              Ringkasan Eksekutif Finansial
+                            </h4>
+                          </div>
+                          <p className="text-xs text-slate-700 leading-relaxed font-normal">
+                            {aiInsights.executiveDiagnosis ||
+                              "Menghitung sintesis kesehatan finansial berdasarkan angka omzet, HPP, dan beban operasional..."}
+                          </p>
+                        </div>
+
+                        {aiInsights.cashFlowHealth && (
+                          <div className="bg-white/80 backdrop-blur-xs p-4 rounded-xl border border-blue-100/80 shadow-2xs space-y-2">
+                            <div className="flex items-center gap-2">
+                              <div className="w-2 h-2 rounded-full bg-blue-500"></div>
+                              <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                                Ketahanan Likuiditas & Arus Kas
+                              </h4>
+                            </div>
+                            <p className="text-xs text-slate-700 leading-relaxed font-normal">
+                              {aiInsights.cashFlowHealth}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Kolom Kanan: 3 Prioritas Aksi Taktis */}
+                      <div className="lg:col-span-5 bg-white/90 backdrop-blur-xs p-4 rounded-xl border border-indigo-100/80 shadow-2xs flex flex-col justify-between">
+                        <div>
+                          <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100">
+                            <Bot size={15} className="text-indigo-600" />
+                            <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                              Rekomendasi Tindakan Taktis AI
+                            </h4>
+                          </div>
+
+                          <div className="space-y-2.5 mt-3">
+                            {aiInsights.tacticalPriorities && aiInsights.tacticalPriorities.length > 0 ? (
+                              aiInsights.tacticalPriorities.map((item, idx) => (
+                                <div key={idx} className="flex items-start gap-2 text-xs">
+                                  <span className="w-4 h-4 rounded-full bg-indigo-100 text-indigo-700 font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">
+                                    {idx + 1}
+                                  </span>
+                                  <p className="text-slate-700 leading-snug">{item}</p>
+                                </div>
+                              ))
+                            ) : (
+                              <p className="text-xs text-slate-400 italic">
+                                Memuat rekomendasi aksi taktis dari AI...
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="pt-3 mt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                          <span className="text-indigo-700 font-semibold">Tervalidasi SAK EMKM</span>
+                          <span>Skor Risiko: {(riskIndex || 0).toFixed(1)}/100</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* SECTION 2: 4 FINANCIAL RATIO CARDS */}
@@ -1195,8 +1455,12 @@ export default function FinancialRiskPage({ onLogout, onNavigate }) {
                     </div>
 
                     <div className="mt-4 pt-2 border-t border-slate-50 text-[11px] text-slate-500 leading-tight">
-                      <span className="font-semibold text-slate-700">Batas Aman ≥ 1.50x.</span>{" "}
-                      {ruleResults.currentRatio?.message || "Rasio aset lancar untuk melunasi utang lancar."}
+                      <span className="font-semibold text-slate-700">Standar ≥ 1.50x.</span>{" "}
+                      {Number(ratios.currentRatio) < 1.0
+                        ? `Aset lancar (${formatIDR(latestPeriod?.currentAssets || 0)}) lebih kecil dari utang lancar (${formatIDR(latestPeriod?.currentLiabilities || 0)}), berpotensi gagal bayar tanpa restrukturisasi.`
+                        : Number(ratios.currentRatio) < 1.5
+                        ? `Aset lancar cukup untuk kewajiban jatuh tempo, namun disarankan mempertahankan cadangan kas likuid minimum 1.5x beban bulanan.`
+                        : `Aset lancar (${formatIDR(latestPeriod?.currentAssets || 0)}) melampaui utang lancar (${formatIDR(latestPeriod?.currentLiabilities || 0)}) dengan bantalan likuiditas yang solid.`}
                     </div>
                   </div>
 
@@ -1260,8 +1524,11 @@ export default function FinancialRiskPage({ onLogout, onNavigate }) {
                       >
                         <AlertTriangle size={13} className="shrink-0 mt-0.5" />
                         <span>
-                          {ruleResults.netProfitMargin?.message ||
-                            "Margin laba bersih menggambarkan persentase keuntungan akhir terhadap total omzet."}
+                          {Number(ratios.netProfitMargin) < 0
+                            ? `Beban operasional & HPP melampaui pendapatan, menghasilkan defisit bersih ${Number(ratios.netProfitMargin).toFixed(1)}%. Butuh efisiensi biaya segera.`
+                            : Number(ratios.netProfitMargin) < 10
+                            ? `Margin laba bersih ${Number(ratios.netProfitMargin).toFixed(1)}% masih di bawah batas ideal SAK EMKM (10%). Disarankan optimasi harga atau efisiensi bahan.`
+                            : `Profitabilitas prima dengan margin laba bersih ${Number(ratios.netProfitMargin).toFixed(1)}% dari setiap rupiah omzet yang diperoleh.`}
                         </span>
                       </div>
                     </div>

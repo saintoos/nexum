@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import TopNavbar from "./TopNavbar";
+import populationDensityData from "../data/population_density.json";
 import {
   LayoutGrid,
   MapPin,
@@ -29,6 +30,7 @@ import {
   Award,
   Layers,
   Scale,
+  Users,
 } from "lucide-react";
 
 // Master Data Wilayah Pulau Jawa (6 Provinsi dan Daftar Kota/Kabupaten)
@@ -166,6 +168,57 @@ const JAVA_REGIONS = {
   ],
 };
 
+/**
+ * Helper untuk mengambil data kepadatan penduduk BPS berdasarkan Provinsi & Kota/Kabupaten
+ */
+export function getPopulationDensity(province, city) {
+  if (!province || !city) {
+    return { density: 1500, unit: "jiwa/km²", category: "Sedang", isEstimated: true };
+  }
+
+  // 1. Pencocokan langsung
+  if (populationDensityData[province] && populationDensityData[province][city]) {
+    return { ...populationDensityData[province][city], isEstimated: false };
+  }
+
+  // 2. Pencocokan fleksibel (mengabaikan spasi, huruf besar-kecil, tanda kurung, dll.)
+  if (populationDensityData[province]) {
+    const normalize = (str) =>
+      String(str)
+        .toLowerCase()
+        .replace(/\(.*\)/g, "")
+        .replace(/[^a-z0-9]/g, "");
+
+    const targetNorm = normalize(city);
+    for (const [k, v] of Object.entries(populationDensityData[province])) {
+      const kNorm = normalize(k);
+      if (kNorm === targetNorm || targetNorm.includes(kNorm) || kNorm.includes(targetNorm)) {
+        return { ...v, isEstimated: false };
+      }
+    }
+  }
+
+  // 3. Fallback estimasi cerdas jika kota belum terdaftar di dataset BPS
+  const isKota = String(city).toLowerCase().includes("kota");
+  return {
+    density: isKota ? 3500 : 1100,
+    unit: "jiwa/km²",
+    category: isKota ? "Tinggi" : "Sedang",
+    isEstimated: true,
+  };
+}
+
+/**
+ * Konversi Kepadatan Penduduk BPS ke Rekomendasi Skala Potensi Pasar SAW (1 - 5)
+ */
+export function densityToMarketPotential(density, category) {
+  if (category === "Sangat Tinggi" || density >= 10000) return "5";
+  if (category === "Tinggi" || density >= 3000) return "4";
+  if (category === "Sedang" || density >= 1000) return "3";
+  if (density >= 500) return "2";
+  return "1";
+}
+
 export default function LocationPredictionPage({ onLogout, onNavigate }) {
   const [activeMenu, setActiveMenu] = useState("lokasi");
   const [activeSubView, setActiveSubView] = useState("single"); // 'single' | 'compare'
@@ -177,12 +230,36 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
     "Kawasan Simpang Lima / Pandanaran"
   );
 
-  // State Input Parameter SAW - Analisis Tunggal
+  // State Input Parameter SAW - Analisis Tunggal (Otomatis disinkronkan ke Kepadatan BPS)
   const [rentCost, setRentCost] = useState("4500000");
   const [competitors, setCompetitors] = useState("3");
   const [accessibility, setAccessibility] = useState("4");
-  const [marketPotential, setMarketPotential] = useState("3");
+  const [marketPotential, setMarketPotential] = useState("4");
   const [isSaved, setIsSaved] = useState(false);
+
+  // Data Kepadatan Penduduk BPS Wilayah Aktif
+  const activeDensity = useMemo(() => {
+    return getPopulationDensity(selectedProvince, selectedCity);
+  }, [selectedProvince, selectedCity]);
+
+  // Ganti provinsi & otomatis set kota pertama serta rekomendasi potensi pasar BPS
+  const handleProvinceChange = (e) => {
+    const prov = e.target.value;
+    setSelectedProvince(prov);
+    const cities = JAVA_REGIONS[prov] || [];
+    const firstCity = cities[0] || "";
+    setSelectedCity(firstCity);
+    const density = getPopulationDensity(prov, firstCity);
+    setMarketPotential(densityToMarketPotential(density.density, density.category));
+  };
+
+  // Ganti kota & otomatis set rekomendasi potensi pasar BPS
+  const handleCityChange = (e) => {
+    const city = e.target.value;
+    setSelectedCity(city);
+    const density = getPopulationDensity(selectedProvince, city);
+    setMarketPotential(densityToMarketPotential(density.density, density.category));
+  };
 
   // State Kandidat untuk Bandingkan Lokasi (Maksimal 3 Lokasi)
   const [candidates, setCandidates] = useState([
@@ -221,14 +298,6 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
     },
   ]);
   const [isCompareSaved, setIsCompareSaved] = useState(false);
-
-  // Ganti provinsi & otomatis set kota pertama di provinsi tersebut (Tunggal)
-  const handleProvinceChange = (e) => {
-    const prov = e.target.value;
-    setSelectedProvince(prov);
-    const cities = JAVA_REGIONS[prov] || [];
-    setSelectedCity(cities[0] || "");
-  };
 
   // Bobot SAW Tunggal: Biaya Sewa 30%, Kompetitor 25%, Aksesibilitas 20%, Potensi Pasar 25%
   const calculateSaw = () => {
@@ -336,6 +405,11 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
           if (field === "province") {
             const cities = JAVA_REGIONS[value] || [];
             updated.city = cities[0] || "";
+            const density = getPopulationDensity(value, updated.city);
+            updated.marketPotential = densityToMarketPotential(density.density, density.category);
+          } else if (field === "city") {
+            const density = getPopulationDensity(c.province, value);
+            updated.marketPotential = densityToMarketPotential(density.density, density.category);
           }
           return updated;
         }
@@ -351,6 +425,7 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
       return;
     }
     const nextNum = candidates.length + 1;
+    const density = getPopulationDensity(selectedProvince, selectedCity);
     const newCand = {
       id: Date.now(),
       name: `Lokasi ${nextNum}`,
@@ -360,7 +435,7 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
       rentCost: "4000000",
       competitors: "3",
       accessibility: "3",
-      marketPotential: "3",
+      marketPotential: densityToMarketPotential(density.density, density.category),
     };
     setCandidates((prev) => [...prev, newCand]);
   };
@@ -512,7 +587,9 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
         factors: `Biaya Sewa (Rp ${parseInt(
           rentCost || 0,
           10
-        ).toLocaleString("id-ID")}) / Kompetitor (${competitors || 0} Usaha)`,
+        ).toLocaleString("id-ID")}) / Kompetitor (${competitors || 0} Usaha) / Kepadatan (${activeDensity.density.toLocaleString("id-ID")} ${activeDensity.unit})`,
+        density: activeDensity.density,
+        densityCategory: activeDensity.category,
       };
 
       localStorage.setItem(
@@ -718,7 +795,7 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
                         </div>
                         <select
                           value={selectedCity}
-                          onChange={(e) => setSelectedCity(e.target.value)}
+                          onChange={handleCityChange}
                           className="w-full bg-transparent py-2.5 px-2 text-xs sm:text-sm text-slate-800 outline-none cursor-pointer font-medium appearance-none pr-8"
                         >
                           {(JAVA_REGIONS[selectedProvince] || []).map((city) => (
@@ -746,6 +823,59 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
                         placeholder="Contoh: Kawasan Simpang Lima / Ruko Pandanaran No. 12"
                         className="w-full bg-[#F1F4F9] border border-transparent focus:border-blue-500 focus:bg-white rounded-lg py-2.5 px-3.5 text-xs sm:text-sm text-slate-800 outline-none transition-all placeholder:text-slate-400"
                       />
+                    </div>
+
+                    {/* Kartu Informasi Kepadatan Penduduk BPS Terintegrasi */}
+                    <div className="bg-gradient-to-r from-blue-50/90 via-indigo-50/70 to-slate-50 border border-blue-200/80 rounded-xl p-3.5 shadow-xs">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-2.5">
+                          <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0 mt-0.5 shadow-xs">
+                            <Users size={16} />
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-xs font-bold text-slate-900">
+                                Kepadatan Penduduk BPS:
+                              </span>
+                              <span
+                                className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase tracking-wider ${
+                                  activeDensity.category === "Sangat Tinggi"
+                                    ? "bg-purple-100 text-purple-700 border border-purple-200"
+                                    : activeDensity.category === "Tinggi"
+                                    ? "bg-blue-100 text-blue-700 border border-blue-200"
+                                    : "bg-emerald-100 text-emerald-700 border border-emerald-200"
+                                }`}
+                              >
+                                {activeDensity.category}
+                              </span>
+                              <span className="text-xs font-mono font-bold text-[#0A2540]">
+                                {activeDensity.density.toLocaleString("id-ID")} {activeDensity.unit}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                              {activeDensity.isEstimated
+                                ? `Estimasi data spasial untuk ${selectedCity}. Nilai potensi pasar diselaraskan ke skala ${densityToMarketPotential(activeDensity.density, activeDensity.category)}/5.`
+                                : `Data kependudukan terintegrasi dari BPS untuk ${selectedCity}. Kriteria potensi pasar SAW diselaraskan ke skala ${densityToMarketPotential(activeDensity.density, activeDensity.category)} (${activeDensity.category === "Sangat Tinggi" ? "Sangat Ramai" : activeDensity.category === "Tinggi" ? "Ramai" : "Sedang"}).`}
+                            </p>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMarketPotential(
+                              densityToMarketPotential(
+                                activeDensity.density,
+                                activeDensity.category
+                              )
+                            )
+                          }
+                          className="shrink-0 text-[10px] font-bold text-blue-700 bg-white hover:bg-blue-50 px-2.5 py-1 rounded-md border border-blue-200 transition-colors shadow-2xs"
+                          title="Sinkronkan ulang nilai kriteria Potensi Pasar ke standar BPS"
+                        >
+                          Sinkron BPS
+                        </button>
+                      </div>
                     </div>
                   </div>
 
@@ -830,12 +960,18 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
                       </select>
                     </div>
 
-                    {/* Potensi Pasar */}
+                    {/* Potensi Pasar Terintegrasi Kepadatan Penduduk */}
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
-                        <label className="text-xs font-semibold text-slate-700">
-                          Potensi Pasar & Keramaian (1 - 5)
-                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <label className="text-xs font-semibold text-slate-700">
+                            Potensi Pasar & Keramaian (1 - 5)
+                          </label>
+                          <span className="inline-flex items-center gap-1 bg-blue-50 text-blue-700 text-[10px] font-bold px-1.5 py-0.2 rounded border border-blue-200">
+                            <Users size={10} />
+                            BPS: Skala {densityToMarketPotential(activeDensity.density, activeDensity.category)}
+                          </span>
+                        </div>
                         <span className="text-[11px] text-slate-500 font-medium">
                           Kriteria Manfaat (Benefit) - Bobot 25%
                         </span>
@@ -843,14 +979,18 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
                       <select
                         value={marketPotential}
                         onChange={(e) => setMarketPotential(e.target.value)}
-                        className="w-full bg-[#F1F4F9] border border-transparent focus:border-blue-500 focus:bg-white rounded-lg py-2.5 px-3.5 text-xs sm:text-sm text-slate-800 outline-none transition-all cursor-pointer"
+                        className="w-full bg-[#F1F4F9] border border-transparent focus:border-blue-500 focus:bg-white rounded-lg py-2.5 px-3.5 text-xs sm:text-sm text-slate-800 outline-none transition-all cursor-pointer font-medium"
                       >
-                        <option value="1">1 - Sangat Sepi (Pemukiman Jarang)</option>
-                        <option value="2">2 - Cukup Sepi (Aktivitas Musiman)</option>
-                        <option value="3">3 - Sedang (Area Perumahan / Perkantoran Padat)</option>
-                        <option value="4">4 - Ramai (Dekat Kampus / Pusat Perbelanjaan)</option>
-                        <option value="5">5 - Sangat Ramai (Pusat Kota / Titik Hub Transit)</option>
+                        <option value="1">1 - Sangat Sepi (&lt; 500 jiwa/km² / Pemukiman Jarang)</option>
+                        <option value="2">2 - Cukup Sepi (500 - 1.000 jiwa/km² / Aktivitas Terbatas)</option>
+                        <option value="3">3 - Sedang (1.000 - 3.000 jiwa/km² / Perumahan & Perkantoran)</option>
+                        <option value="4">4 - Ramai (3.000 - 10.000 jiwa/km² / Pusat Keramaian)</option>
+                        <option value="5">5 - Sangat Ramai (&gt; 10.000 jiwa/km² / Pusat Metropolitan)</option>
                       </select>
+                      <div className="text-[11px] text-slate-400 mt-1">
+                        Terhubung basis data kepadatan BPS {selectedCity}:{" "}
+                        <strong className="text-slate-700">{activeDensity.density.toLocaleString("id-ID")} {activeDensity.unit}</strong>
+                      </div>
                     </div>
                   </div>
 
@@ -986,13 +1126,18 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
                       </div>
                     </div>
 
-                    {/* R4: Potensi Pasar */}
+                    {/* R4: Potensi Pasar Terintegrasi Kepadatan Penduduk */}
                     <div>
                       <div className="flex justify-between items-center text-xs mb-1">
-                        <span className="text-slate-600">
-                          Potensi Pasar & Keramaian (Benefit - 25%)
-                        </span>
-                        <span className="text-[11px] font-medium text-slate-600">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-slate-700 font-semibold">
+                            Potensi Pasar & Kepadatan Penduduk (Benefit - 25%)
+                          </span>
+                          <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.2 rounded border border-blue-100">
+                            {activeDensity.density.toLocaleString("id-ID")} {activeDensity.unit}
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-medium text-slate-600 font-mono">
                           {sawResult.r4.toFixed(2)} / 1.00
                         </span>
                       </div>
@@ -1263,6 +1408,33 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
                                   className="absolute right-2.5 text-slate-400 pointer-events-none"
                                 />
                               </div>
+
+                              {/* Kepadatan Penduduk BPS untuk Kandidat ini */}
+                              {(() => {
+                                const cDensity = getPopulationDensity(cand.province, cand.city);
+                                return (
+                                  <div className="bg-gradient-to-r from-blue-50/90 to-indigo-50/70 border border-blue-200/70 rounded-lg px-2.5 py-1.5 flex items-center justify-between text-[10px] mt-1.5 shadow-2xs">
+                                    <div className="flex items-center gap-1.5 text-slate-700 truncate">
+                                      <Users size={12} className="text-blue-600 shrink-0" />
+                                      <span className="truncate">Kepadatan:</span>
+                                      <strong className="text-slate-900 font-mono">
+                                        {cDensity.density.toLocaleString("id-ID")} {cDensity.unit}
+                                      </strong>
+                                    </div>
+                                    <span
+                                      className={`shrink-0 font-extrabold text-[9px] px-1.5 py-0.2 rounded ${
+                                        cDensity.category === "Sangat Tinggi"
+                                          ? "bg-purple-100 text-purple-700 border border-purple-200"
+                                          : cDensity.category === "Tinggi"
+                                          ? "bg-blue-100 text-blue-700 border border-blue-200"
+                                          : "bg-emerald-100 text-emerald-700 border border-emerald-200"
+                                      }`}
+                                    >
+                                      {cDensity.category}
+                                    </span>
+                                  </div>
+                                );
+                              })()}
                             </div>
 
                             {/* Kawasan Spesifik */}
@@ -1384,12 +1556,17 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
                               </select>
                             </div>
 
-                            {/* Potensi Pasar & Keramaian */}
+                            {/* Potensi Pasar & Keramaian Terintegrasi Kepadatan BPS */}
                             <div>
                               <div className="flex items-center justify-between mb-1">
-                                <label className="text-[11px] font-semibold text-slate-700">
-                                  Potensi Pasar & Keramaian (1 - 5)
-                                </label>
+                                <div className="flex items-center gap-1">
+                                  <label className="text-[11px] font-semibold text-slate-700">
+                                    Potensi Pasar (1 - 5)
+                                  </label>
+                                  <span className="text-[9px] font-bold text-blue-700 bg-blue-50 px-1 py-0.2 rounded border border-blue-100">
+                                    BPS: Skala {densityToMarketPotential(getPopulationDensity(cand.province, cand.city).density, getPopulationDensity(cand.province, cand.city).category)}
+                                  </span>
+                                </div>
                                 <span className="text-[10px] text-slate-400">
                                   Benefit • 25%
                                 </span>
@@ -1403,13 +1580,13 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
                                     e.target.value
                                   )
                                 }
-                                className="w-full bg-[#F1F4F9] border border-transparent focus:border-blue-500 focus:bg-white rounded-lg py-2 px-3 text-xs text-slate-800 outline-none transition-all cursor-pointer"
+                                className="w-full bg-[#F1F4F9] border border-transparent focus:border-blue-500 focus:bg-white rounded-lg py-2 px-3 text-xs text-slate-800 outline-none transition-all cursor-pointer font-medium"
                               >
-                                <option value="1">1 - Sangat Sepi (Pemukiman Jarang)</option>
-                                <option value="2">2 - Cukup Sepi (Aktivitas Musiman)</option>
-                                <option value="3">3 - Sedang (Area Perumahan / Perkantoran Padat)</option>
-                                <option value="4">4 - Ramai (Dekat Kampus / Pusat Perbelanjaan)</option>
-                                <option value="5">5 - Sangat Ramai (Pusat Kota / Titik Hub Transit)</option>
+                                <option value="1">1 - Sangat Sepi (&lt; 500)</option>
+                                <option value="2">2 - Cukup Sepi (500 - 1.000)</option>
+                                <option value="3">3 - Sedang (1.000 - 3.000)</option>
+                                <option value="4">4 - Ramai (3.000 - 10.000)</option>
+                                <option value="5">5 - Sangat Ramai (&gt; 10.000)</option>
                               </select>
                             </div>
                           </div>

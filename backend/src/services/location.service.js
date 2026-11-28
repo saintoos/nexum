@@ -4,6 +4,11 @@ const {
   analysisConfigRepository,
 } = require("../repositories");
 
+let populationDensityData = {};
+try {
+  populationDensityData = require("../data/population_density.json");
+} catch (_) {}
+
 /**
  * Service untuk logika bisnis Analisis Kelayakan Lokasi (Metode SAW)
  */
@@ -159,6 +164,7 @@ const locationService = {
       details: {
         weights,
         threshold,
+        populationDensity: (data.province && data.city && populationDensityData[data.province]?.[data.city]) || null,
         normalizedMatrix: {
           rentCost: parseFloat(normRent.toFixed(4)),
           competitorCount: parseFloat(normCompetitor.toFixed(4)),

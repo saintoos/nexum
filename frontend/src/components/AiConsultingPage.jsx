@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import * as XLSX from "xlsx";
 import TopNavbar from "./TopNavbar";
 import {
   LayoutGrid,
@@ -24,6 +25,8 @@ import {
   CheckCircle2,
   Loader2,
   Trash2,
+  X,
+  FileSpreadsheet,
 } from "lucide-react";
 
 const DEFAULT_AI_MESSAGES = [];
@@ -89,11 +92,14 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
     });
   };
   const [inputMessage, setInputMessage] = useState("");
+  const [attachedFile, setAttachedFile] = useState(null); // { name, size, type, content, isParsed }
+  const [isParsingFile, setIsParsingFile] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
 
   const messagesEndRef = useRef(null);
+  const fileInputRef = useRef(null);
 
   // Daftar riwayat pesan chat dengan persistensi localStorage (aman saat refresh browser)
   const [messages, setMessages] = useState(() => {
@@ -267,15 +273,79 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isLoading]);
 
+  // Handler pemilihan berkas lampiran (.xlsx, .xls, .pdf, .txt, .csv, .json)
+  const handleFileSelect = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const fileName = file.name;
+    const ext = "." + fileName.split(".").pop().toLowerCase();
+    const sizeKB = (file.size / 1024).toFixed(1);
+    const sizeFormatted = file.size > 1024 * 1024 ? `${(file.size / (1024 * 1024)).toFixed(2)} MB` : `${sizeKB} KB`;
+
+    setIsParsingFile(true);
+
+    try {
+      let extractedContent = "";
+
+      if (ext === ".xlsx" || ext === ".xls" || ext === ".csv") {
+        // Ekstraksi lembar Excel / CSV dengan library xlsx
+        const arrayBuffer = await file.arrayBuffer();
+        const workbook = XLSX.read(arrayBuffer, { type: "array" });
+        const sheetName = workbook.SheetNames[0];
+        const sheet = workbook.Sheets[sheetName];
+        const rawJson = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+        
+        // Buat representasi ringkas isi baris data (maks 40 baris pertama agar efisien)
+        const sampleRows = rawJson.slice(0, 40);
+        extractedContent = `[DATA DARI BERKAS EXCEL: ${fileName} (${sampleRows.length} baris)]\n` + 
+          JSON.stringify(sampleRows, null, 2);
+      } else if (ext === ".txt" || ext === ".json") {
+        const text = await file.text();
+        extractedContent = `[DATA TEKS: ${fileName}]\n` + text.slice(0, 4000);
+      } else if (ext === ".pdf") {
+        extractedContent = `[BERKAS DOKUMEN PDF: ${fileName} (${sizeFormatted})]\nCatatan: Berkas dokumen referensi telah dilampirkan oleh pengguna untuk konsultasi ini.`;
+      } else {
+        alert("Format berkas didukung: .xlsx, .xls, .csv, .pdf, .txt, .json");
+        setIsParsingFile(false);
+        e.target.value = "";
+        return;
+      }
+
+      setAttachedFile({
+        name: fileName,
+        sizeFormatted,
+        extension: ext,
+        extractedContent,
+        rawFile: file,
+      });
+    } catch (err) {
+      console.error("Gagal membaca berkas lampiran:", err);
+      alert("Gagal membaca isi berkas: " + err.message);
+    } finally {
+      setIsParsingFile(false);
+      e.target.value = "";
+    }
+  };
+
+  const handleRemoveAttachment = () => {
+    setAttachedFile(null);
+  };
+
   const handleSendMessage = async (textToSend) => {
     if (isLoading) return;
-    const query = (textToSend || inputMessage).trim();
-    if (!query) return;
+    const rawQuery = (textToSend || inputMessage).trim();
+    if (!rawQuery && !attachedFile) return;
+
+    // Jika pengguna hanya melampirkan berkas tanpa teks, berikan pengantar otomatis
+    const query = rawQuery || (attachedFile ? `Tolong analisis dan berikan rekomendasi strategis berdasarkan berkas yang saya lampirkan: ${attachedFile.name}.` : "");
 
     const nowStr = new Date().toLocaleTimeString([], {
       hour: "2-digit",
       minute: "2-digit",
     });
+
+    const currentAttachment = attachedFile;
 
     const userMsg = {
       id: Date.now(),
@@ -283,11 +353,23 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
       name: "Siti Rahma",
       time: nowStr,
       text: query,
+      attachment: currentAttachment ? {
+        name: currentAttachment.name,
+        size: currentAttachment.sizeFormatted,
+        ext: currentAttachment.extension,
+      } : null,
     };
 
     setMessages((prev) => [...prev, userMsg]);
     setInputMessage("");
+    setAttachedFile(null); // Bersihkan attachment aktif setelah dikirim
     setIsLoading(true);
+
+    // Siapkan pesan yang dikirim ke LLM (menggabungkan pertanyaan pengguna + data ekstrak lampiran berkas)
+    let finalPrompt = query;
+    if (currentAttachment && currentAttachment.extractedContent) {
+      finalPrompt = `${query}\n\n--- LAMPIRAN BERKAS PENGGUNA (${currentAttachment.name}) ---\n${currentAttachment.extractedContent}\n--- AKHIR LAMPIRAN BERKAS ---`;
+    }
 
     try {
       const token =
@@ -303,7 +385,7 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
           method: "POST",
           headers,
           body: JSON.stringify({
-            message: query,
+            message: finalPrompt,
             allowContext: ragContextEnabled,
           }),
         });
@@ -313,7 +395,7 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
           method: "POST",
           headers,
           body: JSON.stringify({
-            message: query,
+            message: finalPrompt,
             allowContext: ragContextEnabled,
           }),
         });
@@ -616,6 +698,20 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
                       <div className="text-[11px] text-slate-400 mb-1">
                         {msg.name} {msg.time}
                       </div>
+
+                      {/* Kartu lampiran berkas jika ada */}
+                      {msg.attachment && (
+                        <div className="mb-1.5 flex items-center gap-2 bg-indigo-50 border border-indigo-200/90 rounded-xl px-3 py-1.5 text-xs text-indigo-900 shadow-2xs">
+                          {msg.attachment.ext?.includes("xls") || msg.attachment.ext?.includes("csv") ? (
+                            <FileSpreadsheet size={14} className="text-emerald-600 shrink-0" />
+                          ) : (
+                            <FileText size={14} className="text-indigo-600 shrink-0" />
+                          )}
+                          <span className="font-semibold">{msg.attachment.name}</span>
+                          <span className="text-[10px] text-indigo-500 font-mono">({msg.attachment.size})</span>
+                        </div>
+                      )}
+
                       <div className="bg-[#0A2540] text-white rounded-2xl rounded-tr-sm px-4 py-3 max-w-lg text-xs sm:text-sm font-medium shadow-sm leading-relaxed">
                         {msg.text}
                       </div>
@@ -922,6 +1018,41 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
 
             {/* Chat Input Container */}
             <div className="bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-md sticky bottom-4">
+              {/* Preview Berkas yang Sedang Dilampirkan */}
+              {attachedFile && (
+                <div className="mb-2.5 flex items-center justify-between bg-indigo-50/80 border border-indigo-200/90 rounded-xl px-3 py-2 text-xs text-indigo-950">
+                  <div className="flex items-center gap-2 overflow-hidden">
+                    {attachedFile.extension?.includes("xls") || attachedFile.extension?.includes("csv") ? (
+                      <FileSpreadsheet size={16} className="text-emerald-600 shrink-0" />
+                    ) : (
+                      <FileText size={16} className="text-indigo-600 shrink-0" />
+                    )}
+                    <span className="font-semibold truncate max-w-xs">{attachedFile.name}</span>
+                    <span className="text-[10px] text-indigo-500 font-mono shrink-0">({attachedFile.sizeFormatted})</span>
+                    <span className="bg-emerald-100 text-emerald-800 text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0">
+                      Siap Dikirim
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleRemoveAttachment}
+                    className="p-1 text-slate-400 hover:text-red-600 rounded-lg hover:bg-white transition-colors"
+                    title="Batal lampirkan berkas"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
+
+              {/* Status Sedang Membaca Berkas */}
+              {isParsingFile && (
+                <div className="mb-2 flex items-center gap-2 text-xs text-indigo-600 font-medium">
+                  <Loader2 size={13} className="animate-spin" />
+                  <span>Mengekstrak isi data berkas lampiran...</span>
+                </div>
+              )}
+
               <textarea
                 rows={2}
                 value={inputMessage}
@@ -936,6 +1067,8 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
                 placeholder={
                   isLoading
                     ? "Sedang memproses tanggapan..."
+                    : attachedFile
+                    ? `Ketik pertanyaan spesifik terkait ${attachedFile.name} (atau langsung tekan Kirim)...`
                     : "Ketik kendala operasional cabang atau rencana ekspansi..."
                 }
                 className="w-full text-xs sm:text-sm text-slate-800 placeholder-slate-400 outline-none resize-none bg-transparent disabled:opacity-60"
@@ -943,26 +1076,38 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
 
               <div className="flex items-center justify-between pt-2 border-t border-slate-100 mt-1">
                 <div className="flex items-center gap-3">
+                  {/* Hidden File Input */}
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".xlsx,.xls,.csv,.pdf,.txt,.json"
+                    onChange={handleFileSelect}
+                    className="hidden"
+                  />
+
+                  {/* Tombol Lampirkan Berkas Aktif */}
                   <button
                     type="button"
-                    onClick={() =>
-                      alert("Fitur upload berkas konteks RAG: .pdf / .xlsx")
-                    }
-                    className="flex items-center gap-1.5 text-xs text-slate-600 hover:text-slate-900 py-1 px-2 rounded hover:bg-slate-100 transition-colors"
+                    disabled={isParsingFile || isLoading}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="flex items-center gap-1.5 text-xs text-slate-600 hover:text-indigo-700 py-1 px-2.5 rounded-lg hover:bg-indigo-50 border border-slate-200/80 hover:border-indigo-200 transition-colors cursor-pointer disabled:opacity-50"
+                    title="Pilih berkas pembukuan (.xlsx/.xls) atau dokumen referensi (.pdf/.txt)"
                   >
-                    <Paperclip size={13} />
-                    <span>Lampirkan (.pdf / .xlsx)</span>
+                    <Paperclip size={13} className="text-slate-500" />
+                    <span className="font-medium">
+                      {attachedFile ? "Ganti Berkas" : "Lampirkan (.xlsx / .pdf)"}
+                    </span>
                   </button>
 
                   <span className="text-[10px] text-slate-400 hidden sm:inline-flex items-center gap-1">
                     <Sparkles size={11} className="text-amber-500" />
-                    Token RAG: 85% Tersedia
+                    Konteks Ekstraksi AI Aktif
                   </span>
                 </div>
 
                 <button
                   type="button"
-                  disabled={isLoading}
+                  disabled={isLoading || isParsingFile}
                   onClick={() => handleSendMessage()}
                   className="inline-flex items-center gap-1.5 bg-[#0A2540] hover:bg-[#071c33] active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-semibold px-4 py-2 rounded-lg shadow-sm transition-all"
                 >

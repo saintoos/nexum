@@ -1,0 +1,409 @@
+{
+  "DKI Jakarta": {
+    "Kota Jakarta Pusat": {
+      "density": 21831,
+      "unit": "jiwa/km²",
+      "category": "Sangat Tinggi"
+    },
+    "Kota Jakarta Barat": {
+      "density": 19897,
+      "unit": "jiwa/km²",
+      "category": "Sangat Tinggi"
+    },
+    "Kota Jakarta Selatan": {
+      "density": 15311,
+      "unit": "jiwa/km²",
+      "category": "Sangat Tinggi"
+    },
+    "Kota Jakarta Timur": {
+      "density": 16627,
+      "unit": "jiwa/km²",
+      "category": "Sangat Tinggi"
+    },
+    "Kota Jakarta Utara": {
+      "density": 12356,
+      "unit": "jiwa/km²",
+      "category": "Sangat Tinggi"
+    },
+    "Kabupaten Kepulauan Seribu": {
+      "density": 2712,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    }
+  },
+  "Jawa Tengah": {
+    "Kota Semarang": {
+      "density": 4655,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kota Surakarta (Solo)": {
+      "density": 11324,
+      "unit": "jiwa/km²",
+      "category": "Sangat Tinggi"
+    },
+    "Kota Magelang": {
+      "density": 6610,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kota Pekalongan": {
+      "density": 7025,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kota Salatiga": {
+      "density": 3702,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kota Tegal": {
+      "density": 7309,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kabupaten Demak": {
+      "density": 1294,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Kendal": {
+      "density": 1068,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Kudus": {
+      "density": 1993,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Banyumas": {
+      "density": 1341,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Sukoharjo": {
+      "density": 1926,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Klaten": {
+      "density": 1855,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Karanganyar": {
+      "density": 1206,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Boyolali": {
+      "density": 1012,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Cilacap": {
+      "density": 881,
+      "unit": "jiwa/km²",
+      "category": "Rendah"
+    },
+    "Kabupaten Brebes": {
+      "density": 1198,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Tegal": {
+      "density": 1722,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Pemalang": {
+      "density": 1371,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Batang": {
+      "density": 988,
+      "unit": "jiwa/km²",
+      "category": "Rendah"
+    },
+    "Kabupaten Jepara": {
+      "density": 1220,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Pati": {
+      "density": 879,
+      "unit": "jiwa/km²",
+      "category": "Rendah"
+    },
+    "Kabupaten Rembang": {
+      "density": 646,
+      "unit": "jiwa/km²",
+      "category": "Rendah"
+    },
+    "Kabupaten Blora": {
+      "density": 467,
+      "unit": "jiwa/km²",
+      "category": "Sangat Rendah"
+    },
+    "Kabupaten Grobogan": {
+      "density": 751,
+      "unit": "jiwa/km²",
+      "category": "Rendah"
+    },
+    "Kabupaten Sragen": {
+      "density": 1017,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Wonogiri": {
+      "density": 555,
+      "unit": "jiwa/km²",
+      "category": "Rendah"
+    },
+    "Kabupaten Purworejo": {
+      "density": 741,
+      "unit": "jiwa/km²",
+      "category": "Rendah"
+    },
+    "Kabupaten Kebumen": {
+      "density": 1073,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Magelang": {
+      "density": 1196,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Wonosobo": {
+      "density": 920,
+      "unit": "jiwa/km²",
+      "category": "Rendah"
+    },
+    "Kabupaten Temanggung": {
+      "density": 949,
+      "unit": "jiwa/km²",
+      "category": "Rendah"
+    },
+    "Kabupaten Banjarnegara": {
+      "density": 932,
+      "unit": "jiwa/km²",
+      "category": "Rendah"
+    },
+    "Kabupaten Purbalingga": {
+      "density": 1300,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Pekalongan": {
+      "density": 1154,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    }
+  },
+  "DI Yogyakarta": {
+    "Kota Yogyakarta": {
+      "density": 11562,
+      "unit": "jiwa/km²",
+      "category": "Sangat Tinggi"
+    },
+    "Kabupaten Sleman": {
+      "density": 2052,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Bantul": {
+      "density": 2024,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Kulon Progo": {
+      "density": 763,
+      "unit": "jiwa/km²",
+      "category": "Rendah"
+    },
+    "Kabupaten Gunungkidul": {
+      "density": 507,
+      "unit": "jiwa/km²",
+      "category": "Rendah"
+    }
+  },
+  "Jawa Barat": {
+    "Kota Bandung": {
+      "density": 15421,
+      "unit": "jiwa/km²",
+      "category": "Sangat Tinggi"
+    },
+    "Kota Bekasi": {
+      "density": 12582,
+      "unit": "jiwa/km²",
+      "category": "Sangat Tinggi"
+    },
+    "Kota Depok": {
+      "density": 10845,
+      "unit": "jiwa/km²",
+      "category": "Sangat Tinggi"
+    },
+    "Kota Cimahi": {
+      "density": 14110,
+      "unit": "jiwa/km²",
+      "category": "Sangat Tinggi"
+    },
+    "Kota Bogor": {
+      "density": 10271,
+      "unit": "jiwa/km²",
+      "category": "Sangat Tinggi"
+    },
+    "Kota Cirebon": {
+      "density": 8803,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kota Tasikmalaya": {
+      "density": 4209,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kota Sukabumi": {
+      "density": 7570,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kota Banjar": {
+      "density": 1572,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Bogor": {
+      "density": 1899,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Bekasi": {
+      "density": 2524,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kabupaten Bandung": {
+      "density": 2215,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Bandung Barat": {
+      "density": 1487,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Karawang": {
+      "density": 1400,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    }
+  },
+  "Jawa Timur": {
+    "Kota Surabaya": {
+      "density": 8727,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kota Malang": {
+      "density": 8029,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kota Madiun": {
+      "density": 5585,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kota Kediri": {
+      "density": 4436,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kota Blitar": {
+      "density": 4664,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kota Pasuruan": {
+      "density": 5626,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kota Probolinggo": {
+      "density": 4564,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kota Mojokerto": {
+      "density": 6796,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kota Batu": {
+      "density": 1147,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Sidoarjo": {
+      "density": 3030,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kabupaten Gresik": {
+      "density": 1086,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Malang": {
+      "density": 788,
+      "unit": "jiwa/km²",
+      "category": "Rendah"
+    }
+  },
+  "Banten": {
+    "Kota Tangerang": {
+      "density": 12034,
+      "unit": "jiwa/km²",
+      "category": "Sangat Tinggi"
+    },
+    "Kota Tangerang Selatan": {
+      "density": 8900,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kota Cilegon": {
+      "density": 2860,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kota Serang": {
+      "density": 2761,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kabupaten Tangerang": {
+      "density": 3342,
+      "unit": "jiwa/km²",
+      "category": "Tinggi"
+    },
+    "Kabupaten Serang": {
+      "density": 1170,
+      "unit": "jiwa/km²",
+      "category": "Sedang"
+    },
+    "Kabupaten Pandeglang": {
+      "density": 483,
+      "unit": "jiwa/km²",
+      "category": "Sangat Rendah"
+    },
+    "Kabupaten Lebak": {
+      "density": 442,
+      "unit": "jiwa/km²",
+      "category": "Sangat Rendah"
+    }
+  }
+}

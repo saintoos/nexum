@@ -64,66 +64,133 @@ export default function DashboardPage({ onLogout, onNavigate }) {
     if (id === "profil") onNavigate("profile");
   };
 
-  // 1. Memuat Data Keuangan & Lokasi Terbaru dari Backend / LocalStorage
+  // 1. Memuat Data Keuangan & Lokasi Terbaru Langsung dari Backend per Akun
   const loadDashboardData = async () => {
-    // A. Ambil Data Keuangan
+    const token =
+      localStorage.getItem("token") ||
+      sessionStorage.getItem("token") ||
+      localStorage.getItem("nexum_token") ||
+      "";
+    const headers = { "Content-Type": "application/json" };
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+
+    // A. Ambil Data Keuangan (History + Periods)
     try {
-      const savedLatest = localStorage.getItem("nexum_latest_financial");
-      const savedPeriods = localStorage.getItem("nexum_financial_periods");
-      const savedHistory = localStorage.getItem("nexum_finance_history");
-
-      let parsedLatest = savedLatest ? JSON.parse(savedLatest) : null;
-      let parsedPeriods = savedPeriods ? JSON.parse(savedPeriods) : [];
-      let parsedHistory = savedHistory ? JSON.parse(savedHistory) : [];
-
-      // Jika ada data riwayat, jadikan sebagai basis laporan aktif
-      if (parsedHistory.length > 0 && !parsedLatest) {
-        parsedLatest = {
-          fileName: parsedHistory[0].file,
-          riskLevel: parsedHistory[0].status || "WASPADA",
-          riskIndex: parsedHistory[0].riskScore !== undefined ? parsedHistory[0].riskScore : 0,
-          totalRevenue: parsedHistory[0].totalRevenue !== undefined ? parsedHistory[0].totalRevenue : 0,
-          totalExpense: parsedHistory[0].totalExpense !== undefined ? parsedHistory[0].totalExpense : 0,
-          netProfit: parsedHistory[0].netProfit !== undefined ? parsedHistory[0].netProfit : 0,
-        };
+      let finRes;
+      try {
+        finRes = await fetch("/api/financial/history?limit=1", { headers });
+      } catch (_) {
+        finRes = await fetch("http://localhost:5000/api/financial/history?limit=1", { headers });
       }
 
-      if (parsedLatest || parsedPeriods.length > 0) {
-        setFinancialData(parsedLatest);
-        setFinancialPeriods(parsedPeriods);
+      let latestFin = null;
+      if (finRes && finRes.ok) {
+        const finJson = await finRes.json();
+        const records = finJson.data || [];
+        if (records.length > 0) latestFin = records[0];
+      }
+
+      let periodsRes;
+      try {
+        periodsRes = await fetch("/api/financial/periods?limit=12", { headers });
+      } catch (_) {
+        periodsRes = await fetch("http://localhost:5000/api/financial/periods?limit=12", { headers });
+      }
+
+      let periodsList = [];
+      if (periodsRes && periodsRes.ok) {
+        const periodsJson = await periodsRes.json();
+        periodsList = (periodsJson.data || []).slice().reverse().map((p) => {
+          const d = new Date(p.periodStart);
+          const monthLabel = !isNaN(d.getTime())
+            ? d.toLocaleDateString("id-ID", { month: "short", year: "numeric" })
+            : String(p.periodStart).slice(0, 7);
+          return {
+            ...p,
+            periodName: monthLabel,
+            operatingExpenses: p.operatingExpense,
+            netProfit: p.netIncome,
+          };
+        });
+      }
+
+      if (latestFin || periodsList.length > 0) {
+        setFinancialData(latestFin);
+        setFinancialPeriods(periodsList);
         setHasFinancialReport(true);
       } else {
+        setFinancialData(null);
+        setFinancialPeriods([]);
         setHasFinancialReport(false);
       }
     } catch (e) {
-      console.warn("Gagal membaca storage keuangan:", e);
+      console.warn("Gagal memuat data keuangan dashboard:", e);
+      setFinancialData(null);
+      setFinancialPeriods([]);
+      setHasFinancialReport(false);
     }
 
     // B. Ambil Data Lokasi Terakhir
     try {
-      const savedLoc = localStorage.getItem("nexum_location_history");
-      if (savedLoc) {
-        const parsed = JSON.parse(savedLoc);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setLatestLocation(parsed[0]);
+      let locRes;
+      try {
+        locRes = await fetch("/api/location/history?limit=1", { headers });
+      } catch (_) {
+        locRes = await fetch("http://localhost:5000/api/location/history?limit=1", { headers });
+      }
+      if (locRes && locRes.ok) {
+        const locJson = await locRes.json();
+        const records = locJson.data || [];
+        if (records.length > 0) {
+          const loc = records[0];
+          setLatestLocation({
+            name: loc.locationName,
+            score: Number(loc.score || 0),
+            status: loc.category,
+            factors: `Kec. ${loc.district} • ${loc.competitorCount} Pesaing • Sewa Rp ${Number(loc.rentCost || 0).toLocaleString("id-ID")}`,
+          });
+        } else {
+          setLatestLocation(null);
         }
+      } else {
+        setLatestLocation(null);
       }
     } catch (e) {
-      console.warn("Gagal membaca storage lokasi:", e);
+      console.warn("Gagal memuat data lokasi dashboard:", e);
+      setLatestLocation(null);
     }
   };
 
   useEffect(() => {
     loadDashboardData();
-
-    // Sinkronisasi data jika ada perubahan di tab lain
-    const handleStorage = () => loadDashboardData();
-    window.addEventListener("storage", handleStorage);
-    return () => window.removeEventListener("storage", handleStorage);
   }, []);
 
-  // 2. Fungsi Membuat Ulang Analisis AI (Menggunakan API AI Gemini / Groq)
-  const handleRefreshAiInsights = async () => {
+  // 2. Fungsi Membuat Ulang Analisis AI (Menggunakan API AI Gemini / Groq) dengan Caching Efisien
+  const handleRefreshAiInsights = async (forceRefresh = false) => {
+    // Bangun fingerprint unik berdasarkan data keuangan dan lokasi aktif
+    const finFingerprint = hasFinancialReport
+      ? `${metrics.revenue}_${metrics.expenses}_${metrics.netProfit}_${financialPeriods.length}`
+      : "nofin";
+    const locFingerprint = latestLocation
+      ? `${latestLocation.name}_${latestLocation.score}`
+      : "noloc";
+    const cacheKey = `nexum_ai_dashboard_${finFingerprint}_${locFingerprint}`;
+
+    // Jika bukan pembaruan manual paksa, periksa apakah sudah ada wawasan AI di cache
+    if (!forceRefresh) {
+      try {
+        const raw = localStorage.getItem(cacheKey);
+        if (raw) {
+          const cached = JSON.parse(raw);
+          if (cached && cached.analystNote && cached.trendSummary) {
+            setAiInsights(cached);
+            setIsAiLoading(false);
+            return;
+          }
+        }
+      } catch (_) {}
+    }
+
     setIsAiLoading(true);
 
     const token =
@@ -174,7 +241,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown.`;
         response = await fetch("/api/ai/chat", {
           method: "POST",
           headers,
-          body: JSON.stringify({ message: promptMessage, allowContext: true }),
+          body: JSON.stringify({ message: promptMessage, allowContext: true, requestType: "SYSTEM" }),
           signal: controller.signal,
         });
         clearTimeout(timeoutId);
@@ -185,7 +252,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown.`;
         response = await fetch("http://localhost:5000/api/ai/chat", {
           method: "POST",
           headers,
-          body: JSON.stringify({ message: promptMessage, allowContext: true }),
+          body: JSON.stringify({ message: promptMessage, allowContext: true, requestType: "SYSTEM" }),
           signal: controller.signal,
         }).catch(() => null);
         clearTimeout(timeoutId);
@@ -198,11 +265,15 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown.`;
         const clean = text.replace(/```json/g, "").replace(/```/g, "").trim();
         const parsed = JSON.parse(clean);
         if (parsed.analystNote) {
-          setAiInsights({
+          const newInsights = {
             trendSummary: parsed.trendSummary || aiInsights.trendSummary,
             analystNote: parsed.analystNote || aiInsights.analystNote,
             locationAdvice: parsed.locationAdvice || aiInsights.locationAdvice,
-          });
+          };
+          setAiInsights(newInsights);
+          try {
+            localStorage.setItem(cacheKey, JSON.stringify(newInsights));
+          } catch (_) {}
           setIsAiLoading(false);
           return;
         }
@@ -219,7 +290,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown.`;
     ).toFixed(1);
 
     setTimeout(() => {
-      setAiInsights({
+      const fallbackInsights = {
         trendSummary: `Berdasarkan pembukuan kas, akumulasi pendapatan berada di angka Rp ${Number(
           metrics.revenue
         ).toLocaleString("id-ID")} dengan beban operasional Rp ${Number(
@@ -239,7 +310,11 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown.`;
         locationAdvice: latestLocation
           ? `Lokasi ${latestLocation.name} memiliki skor SAW ${latestLocation.score}/100 (${latestLocation.status}). Strategi disarankan fokus pada penetrasi harga dan optimasi parkir untuk menarik pelanggan sekitar.`
           : "Lakukan simulasi kelayakan pada menu Kelayakan Lokasi agar AI dapat memberikan rekomendasi strategis ruko cabang baru.",
-      });
+      };
+      setAiInsights(fallbackInsights);
+      try {
+        localStorage.setItem(cacheKey, JSON.stringify(fallbackInsights));
+      } catch (_) {}
       setIsAiLoading(false);
     }, 800);
   };
@@ -344,12 +419,12 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown.`;
       )
       : 20000000;
 
-  // Jalankan pembaharuan Catatan Analis AI secara otomatis saat data laporan keuangan dimuat
+  // Jalankan pembaharuan Catatan Analis AI saat data laporan keuangan dimuat (menggunakan cache jika sudah ada)
   useEffect(() => {
     if (hasFinancialReport && (metrics.revenue > 0 || financialPeriods.length > 0)) {
-      handleRefreshAiInsights();
+      handleRefreshAiInsights(false);
     }
-  }, [hasFinancialReport, metrics.revenue, metrics.expenses, metrics.netProfit, financialPeriods.length]);
+  }, [hasFinancialReport, metrics.revenue, metrics.expenses, metrics.netProfit, financialPeriods.length, latestLocation?.score]);
 
   return (
     <div className="h-screen bg-[#f8fafd] flex flex-col font-sans text-slate-800 overflow-hidden">
@@ -412,7 +487,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown.`;
               <div className="flex items-center gap-2.5 flex-wrap">
                 <button
                   type="button"
-                  onClick={handleRefreshAiInsights}
+                  onClick={() => handleRefreshAiInsights(true)}
                   disabled={isAiLoading}
                   className="inline-flex items-center gap-1.5 bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold px-3.5 py-2 rounded-lg shadow-xs transition-all active:scale-95 disabled:opacity-50"
                   title="Analisis ulang ringkasan tren dan catatan analis menggunakan AI Gemini"

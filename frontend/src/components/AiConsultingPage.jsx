@@ -31,42 +31,123 @@ import {
 
 const DEFAULT_AI_MESSAGES = [];
 
+/**
+ * Parser inline Markdown sederhana: **bold**, *italic*, dan `code`
+ */
+function renderFormattedInline(text) {
+  if (!text) return null;
+
+  const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
+  const parts = String(text).split(tokenRegex);
+
+  return parts.map((part, idx) => {
+    // 1. Tebal / Bold (**teks**)
+    if (part.startsWith("**") && part.endsWith("**") && part.length >= 4) {
+      return (
+        <strong key={idx} className="font-bold text-slate-900">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    // 2. Miring / Italic (*teks*)
+    if (part.startsWith("*") && part.endsWith("*") && part.length >= 2) {
+      return (
+        <em key={idx} className="italic text-slate-800">
+          {part.slice(1, -1)}
+        </em>
+      );
+    }
+    // 3. Inline Code (`kode`)
+    if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+      return (
+        <code
+          key={idx}
+          className="bg-slate-100 text-blue-700 px-1.5 py-0.5 rounded text-[11px] font-mono border border-slate-200/60"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return part;
+  });
+}
+
+/**
+ * Parser blok Markdown lengkap: heading (#, ##, ###), bullet point, numbered list, bold, italic
+ */
 function FormattedText({ text }) {
   if (!text) return null;
-  const lines = text.split("\n");
+  const lines = String(text).split("\n");
+
   return (
-    <div className="space-y-1.5 text-xs sm:text-sm text-slate-700 leading-relaxed">
+    <div className="space-y-2 text-xs sm:text-sm text-slate-700 leading-relaxed">
       {lines.map((line, lIdx) => {
         const trimmed = line.trim();
         if (!trimmed) return <div key={lIdx} className="h-1" />;
 
-        const isBullet =
-          trimmed.startsWith("- ") ||
-          trimmed.startsWith("* ") ||
-          /^\d+\.\s/.test(trimmed);
+        // Header Markdown (###, ##, #)
+        if (trimmed.startsWith("### ")) {
+          return (
+            <h4
+              key={lIdx}
+              className="font-bold text-slate-900 text-sm sm:text-base mt-2.5 mb-1 text-[#0A2540]"
+            >
+              {renderFormattedInline(trimmed.replace(/^###\s+/, ""))}
+            </h4>
+          );
+        }
+        if (trimmed.startsWith("## ")) {
+          return (
+            <h3
+              key={lIdx}
+              className="font-bold text-slate-900 text-base sm:text-lg mt-3 mb-1 text-[#0A2540]"
+            >
+              {renderFormattedInline(trimmed.replace(/^##\s+/, ""))}
+            </h3>
+          );
+        }
+        if (trimmed.startsWith("# ")) {
+          return (
+            <h2
+              key={lIdx}
+              className="font-extrabold text-slate-900 text-lg sm:text-xl mt-3.5 mb-1.5 text-[#0A2540]"
+            >
+              {renderFormattedInline(trimmed.replace(/^#\s+/, ""))}
+            </h2>
+          );
+        }
 
-        const parts = line.split(/(\*\*[^*]+\*\*)/g);
-        const formattedLine = parts.map((part, pIdx) => {
-          if (part.startsWith("**") && part.endsWith("**")) {
-            return (
-              <strong key={pIdx} className="font-semibold text-slate-900">
-                {part.slice(2, -2)}
-              </strong>
-            );
-          }
-          return part;
-        });
-
-        if (isBullet) {
+        // Bullet Point (- atau *)
+        if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
           return (
             <div key={lIdx} className="flex items-start gap-2 pl-2">
-              <span className="text-blue-600 mt-0.5 text-xs font-bold">•</span>
-              <span className="flex-1">{formattedLine}</span>
+              <span className="text-blue-600 font-bold leading-none mt-1 shrink-0">
+                •
+              </span>
+              <span className="flex-1">
+                {renderFormattedInline(trimmed.replace(/^[-*]\s+/, ""))}
+              </span>
             </div>
           );
         }
 
-        return <p key={lIdx}>{formattedLine}</p>;
+        // Numbered List (1. atau 2.)
+        const numMatch = trimmed.match(/^(\d+)\.\s+(.*)/);
+        if (numMatch) {
+          return (
+            <div key={lIdx} className="flex items-start gap-2 pl-2">
+              <span className="font-bold text-blue-700 text-xs shrink-0 mt-0.5 min-w-[14px]">
+                {numMatch[1]}.
+              </span>
+              <span className="flex-1">
+                {renderFormattedInline(numMatch[2])}
+              </span>
+            </div>
+          );
+        }
+
+        // Paragraf biasa
+        return <p key={lIdx}>{renderFormattedInline(line)}</p>;
       })}
     </div>
   );
@@ -141,17 +222,15 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
       if (token) headers["Authorization"] = `Bearer ${token}`;
 
       try {
-        let response;
-        try {
-          response = await fetch("/api/ai/history?limit=30", { headers });
-        } catch (_) {
-          response = await fetch("http://localhost:5000/api/ai/history?limit=30", { headers });
+        let response = await fetch("/api/ai/history?limit=50&requestType=CHAT", { headers }).catch(() => null);
+        if (!response || !response.ok) {
+          response = await fetch("http://localhost:5000/api/ai/history?limit=50&requestType=CHAT", { headers }).catch(() => null);
         }
 
-        if (response.ok) {
+        if (response && response.ok) {
           const resJson = await response.json();
           const dbMessages = resJson.data?.messages || [];
-          if (dbMessages.length > 0) {
+          if (Array.isArray(dbMessages) && dbMessages.length > 0) {
             const mapped = dbMessages.map((msg) => {
               if (msg.role === "USER") {
                 return {
@@ -186,7 +265,7 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
                 id: msg.id,
                 sender: "ai",
                 name: "Asisten Konsultasi Bisnis NEXUM",
-                version: "RAG-V2.4",
+                version: "AI-Online",
                 time:
                   new Date(msg.createdAt).toLocaleTimeString([], {
                     hour: "2-digit",
@@ -230,9 +309,19 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
       )
     ) {
       try {
+        const token =
+          localStorage.getItem("token") ||
+          sessionStorage.getItem("token") ||
+          localStorage.getItem("nexum_token") ||
+          "";
+        const headers = {};
+        if (token) headers["Authorization"] = `Bearer ${token}`;
+
         localStorage.removeItem("nexum_ai_chat_history");
         sessionStorage.removeItem("nexum_ai_chat_history");
-        fetch("/api/ai/history", { method: "DELETE" }).catch(() => {});
+        fetch("/api/ai/history?requestType=CHAT", { method: "DELETE", headers }).catch(() => {
+          fetch("http://localhost:5000/api/ai/history?requestType=CHAT", { method: "DELETE", headers }).catch(() => null);
+        });
       } catch (_) {}
       setMessages([]);
     }
@@ -387,6 +476,7 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
           body: JSON.stringify({
             message: finalPrompt,
             allowContext: ragContextEnabled,
+            requestType: "CHAT",
           }),
         });
       } catch (proxyErr) {
@@ -397,6 +487,7 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
           body: JSON.stringify({
             message: finalPrompt,
             allowContext: ragContextEnabled,
+            requestType: "CHAT",
           }),
         });
       }
@@ -817,17 +908,17 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
                         </div>
                       </div>
 
-                      {/* Intro Text */}
-                      {msg.intro && (
-                        <p className="text-xs sm:text-sm text-slate-700 leading-relaxed font-medium">
-                          {msg.intro}
-                        </p>
+                      {/* Respons Teks / Markdown Penuh (jika bukan berbentuk kartu terstruktur) */}
+                      {!msg.priorities && !msg.actionPlan && (
+                        <div className="pt-0.5">
+                          <FormattedText text={msg.rawText || msg.intro || ""} />
+                        </div>
                       )}
 
-                      {/* Raw Text or Markdown paragraphs (hanya jika respons belum/bukan berbentuk kartu struktur) */}
-                      {msg.rawText && !msg.priorities && !msg.actionPlan && (
-                        <div className="pt-1">
-                          <FormattedText text={msg.rawText} />
+                      {/* Intro Ringkasan (jika memiliki kartu terstruktur) */}
+                      {(msg.priorities || msg.actionPlan) && msg.intro && (
+                        <div className="text-xs sm:text-sm text-slate-700 leading-relaxed font-medium">
+                          <FormattedText text={msg.intro} />
                         </div>
                       )}
 
@@ -878,11 +969,11 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
                                   )}
                                 </div>
                                 <h4 className="text-xs sm:text-sm font-bold text-slate-900 leading-snug">
-                                  {item.title}
+                                  {renderFormattedInline(item.title)}
                                 </h4>
-                                <p className="text-[11px] sm:text-xs text-slate-600 mt-1.5 leading-relaxed">
-                                  {item.desc}
-                                </p>
+                                <div className="text-[11px] sm:text-xs text-slate-600 mt-1.5 leading-relaxed">
+                                  {renderFormattedInline(item.desc)}
+                                </div>
                               </div>
                             );
                           })}
@@ -898,11 +989,11 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
                           />
                           <div>
                             <h4 className="text-xs sm:text-sm font-bold text-[#0A2540]">
-                              {msg.actionPlan.title || "Target Aksi Cepat 60 Hari"}
+                              {renderFormattedInline(msg.actionPlan.title || "Target Aksi Cepat 60 Hari")}
                             </h4>
-                            <p className="text-xs sm:text-sm text-[#1E3A8A] font-medium mt-1 leading-relaxed">
-                              {msg.actionPlan.desc}
-                            </p>
+                            <div className="text-xs sm:text-sm text-[#1E3A8A] font-medium mt-1 leading-relaxed">
+                              {renderFormattedInline(msg.actionPlan.desc)}
+                            </div>
                           </div>
                         </div>
                       )}

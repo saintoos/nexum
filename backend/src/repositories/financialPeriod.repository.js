@@ -111,7 +111,16 @@ const financialPeriodRepository = {
     const safePage = Math.max(1, parseInt(page, 10) || 1);
     const safeLimit = Math.max(1, Math.min(100, parseInt(limit, 10) || 12));
     const skip = (safePage - 1) * safeLimit;
-    const where = { userId };
+    const where = {
+      userId,
+      NOT: {
+        revenue: 0,
+        cogs: 0,
+        operatingExpense: 0,
+        netIncome: 0,
+        totalAssets: 0,
+      },
+    };
 
     const [total, records] = await Promise.all([
       tx.financialPeriod.count({ where }),
@@ -150,6 +159,25 @@ const financialPeriodRepository = {
       },
       _count: {
         id: true,
+      },
+    });
+  },
+
+  /**
+   * Menghapus baris periode keuangan yang nilainya kosong/nol (garbage data)
+   * @param {string} userId
+   * @param {Object} [tx]
+   */
+  async deleteZeroPeriodsByUserId(userId, tx = prisma) {
+    return tx.financialPeriod.deleteMany({
+      where: {
+        userId,
+        revenue: 0,
+        cogs: 0,
+        operatingExpense: 0,
+        netIncome: 0,
+        currentAssets: 0,
+        totalAssets: 0,
       },
     });
   },

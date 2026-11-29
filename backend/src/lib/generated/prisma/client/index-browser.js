@@ -243,6 +243,7 @@ exports.Prisma.ChatMessageScalarFieldEnum = {
   userId: 'userId',
   role: 'role',
   content: 'content',
+  requestType: 'requestType',
   contextUsed: 'contextUsed',
   createdAt: 'createdAt'
 };
@@ -312,6 +313,11 @@ exports.RiskLevel = exports.$Enums.RiskLevel = {
 exports.ChatRole = exports.$Enums.ChatRole = {
   USER: 'USER',
   ASSISTANT: 'ASSISTANT'
+};
+
+exports.RequestType = exports.$Enums.RequestType = {
+  CHAT: 'CHAT',
+  SYSTEM: 'SYSTEM'
 };
 
 exports.LogLevel = exports.$Enums.LogLevel = {

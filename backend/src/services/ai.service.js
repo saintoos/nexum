@@ -678,9 +678,63 @@ PANDUAN KHUSUS ANALISIS BISNIS:
       }
       return null;
     } catch (_) {
-      // Upaya perbaikan ringan untuk trailing commas atau karakter anomali
+      // Upaya pemulihan JSON jika terdapat unescaped quotes (misal "soft-opening"),
+      // literal newline di dalam string, atau trailing comma
       try {
-        const cleaned = jsonString.replace(/,\s*([\]}])/g, "$1");
+        let repaired = "";
+        let inString = false;
+        let escaped = false;
+
+        for (let i = 0; i < jsonString.length; i++) {
+          const ch = jsonString[i];
+
+          if (escaped) {
+            repaired += ch;
+            escaped = false;
+            continue;
+          }
+
+          if (ch === "\\") {
+            repaired += ch;
+            escaped = true;
+            continue;
+          }
+
+          if (ch === '"') {
+            if (!inString) {
+              inString = true;
+              repaired += ch;
+            } else {
+              // Lihat karakter non-whitespace berikutnya
+              let j = i + 1;
+              while (j < jsonString.length && /\s/.test(jsonString[j])) j++;
+              const nextCh = jsonString[j];
+              if (
+                nextCh === "," ||
+                nextCh === "}" ||
+                nextCh === "]" ||
+                nextCh === ":" ||
+                j >= jsonString.length
+              ) {
+                inString = false;
+                repaired += ch;
+              } else {
+                // Kutip ganda di dalam isi teks string -> ganti menjadi kutip tunggal agar JSON valid
+                repaired += "'";
+              }
+            }
+            continue;
+          }
+
+          if (inString && (ch === "\n" || ch === "\r")) {
+            if (ch === "\n") repaired += "\\n";
+            continue;
+          }
+
+          repaired += ch;
+        }
+
+        const cleaned = repaired.replace(/,\s*([\]}])/g, "$1");
         const parsed = JSON.parse(cleaned);
         if (parsed.intro || parsed.priorities || parsed.actionPlan) {
           return parsed;

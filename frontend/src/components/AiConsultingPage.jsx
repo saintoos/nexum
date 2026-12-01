@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import * as XLSX from "xlsx";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import TopNavbar from "./TopNavbar";
 import {
   LayoutGrid,
@@ -32,123 +34,212 @@ import {
 const DEFAULT_AI_MESSAGES = [];
 
 /**
- * Parser inline Markdown sederhana: **bold**, *italic*, dan `code`
+ * Parser cerdas di sisi klien untuk mengekstrak struktur JSON kartu UI (intro, priorities, actionPlan)
+ * Tahan terhadap blok ```json, unescaped double quotes di dalam string, literal newline, dan trailing comma
  */
-function renderFormattedInline(text) {
-  if (!text) return null;
+function parseStructuredContent(rawText) {
+  if (!rawText || typeof rawText !== "string") return null;
 
-  const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
-  const parts = String(text).split(tokenRegex);
+  let jsonString = rawText.trim();
+  const jsonBlockRegex = /```(?:json)?\s*([\s\S]*?)\s*```/;
+  const match = jsonString.match(jsonBlockRegex);
+  if (match && match[1]) {
+    jsonString = match[1].trim();
+  } else {
+    const openFence = jsonString.indexOf("```json");
+    if (openFence !== -1) {
+      jsonString = jsonString.slice(openFence + 7).trim();
+    }
+    const firstBrace = jsonString.indexOf("{");
+    const lastBrace = jsonString.lastIndexOf("}");
+    if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+      jsonString = jsonString.slice(firstBrace, lastBrace + 1);
+    } else {
+      return null;
+    }
+  }
 
-  return parts.map((part, idx) => {
-    // 1. Tebal / Bold (**teks**)
-    if (part.startsWith("**") && part.endsWith("**") && part.length >= 4) {
-      return (
-        <strong key={idx} className="font-bold text-slate-900">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    // 2. Miring / Italic (*teks*)
-    if (part.startsWith("*") && part.endsWith("*") && part.length >= 2) {
-      return (
-        <em key={idx} className="italic text-slate-800">
-          {part.slice(1, -1)}
-        </em>
-      );
-    }
-    // 3. Inline Code (`kode`)
-    if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
-      return (
-        <code
-          key={idx}
-          className="bg-slate-100 text-blue-700 px-1.5 py-0.5 rounded text-[11px] font-mono border border-slate-200/60"
-        >
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    return part;
-  });
+  try {
+    const parsed = JSON.parse(jsonString);
+    if (parsed.intro || parsed.priorities || parsed.actionPlan) return parsed;
+    return null;
+  } catch (_) {
+    try {
+      let repaired = "";
+      let inString = false;
+      let escaped = false;
+      for (let i = 0; i < jsonString.length; i++) {
+        const ch = jsonString[i];
+        if (escaped) {
+          repaired += ch;
+          escaped = false;
+          continue;
+        }
+        if (ch === "\\") {
+          repaired += ch;
+          escaped = true;
+          continue;
+        }
+        if (ch === '"') {
+          if (!inString) {
+            inString = true;
+            repaired += ch;
+          } else {
+            let j = i + 1;
+            while (j < jsonString.length && /\s/.test(jsonString[j])) j++;
+            const nextCh = jsonString[j];
+            if (
+              nextCh === "," ||
+              nextCh === "}" ||
+              nextCh === "]" ||
+              nextCh === ":" ||
+              j >= jsonString.length
+            ) {
+              inString = false;
+              repaired += ch;
+            } else {
+              repaired += "'";
+            }
+          }
+          continue;
+        }
+        if (inString && (ch === "\n" || ch === "\r")) {
+          if (ch === "\n") repaired += "\\n";
+          continue;
+        }
+        repaired += ch;
+      }
+      const cleaned = repaired.replace(/,\s*([\]}])/g, "$1");
+      const parsed = JSON.parse(cleaned);
+      if (parsed.intro || parsed.priorities || parsed.actionPlan) return parsed;
+    } catch (__) {}
+    return null;
+  }
 }
 
+const MARKDOWN_COMPONENTS = {
+  h1: ({ children }) => (
+    <h2 className="font-extrabold text-[#0A2540] text-base sm:text-lg mt-3 mb-1.5">
+      {children}
+    </h2>
+  ),
+  h2: ({ children }) => (
+    <h3 className="font-bold text-[#0A2540] text-sm sm:text-base mt-2.5 mb-1">
+      {children}
+    </h3>
+  ),
+  h3: ({ children }) => (
+    <h4 className="font-bold text-[#0A2540] text-xs sm:text-sm mt-2 mb-1">
+      {children}
+    </h4>
+  ),
+  h4: ({ children }) => (
+    <h5 className="font-semibold text-slate-900 text-xs sm:text-sm mt-1.5 mb-0.5">
+      {children}
+    </h5>
+  ),
+  p: ({ children }) => <p className="leading-relaxed">{children}</p>,
+  strong: ({ children }) => (
+    <strong className="font-bold text-slate-900">{children}</strong>
+  ),
+  em: ({ children }) => <em className="italic text-slate-800">{children}</em>,
+  del: ({ children }) => (
+    <del className="line-through text-slate-400">{children}</del>
+  ),
+  ul: ({ children }) => (
+    <ul className="list-disc pl-5 space-y-1 my-1.5 marker:text-blue-600">
+      {children}
+    </ul>
+  ),
+  ol: ({ children }) => (
+    <ol className="list-decimal pl-5 space-y-1 my-1.5 marker:font-bold marker:text-blue-700">
+      {children}
+    </ol>
+  ),
+  li: ({ children }) => <li className="leading-relaxed pl-0.5">{children}</li>,
+  blockquote: ({ children }) => (
+    <blockquote className="border-l-3 border-blue-500 bg-blue-50/50 pl-3 py-1.5 my-2 rounded-r-lg text-slate-700 italic">
+      {children}
+    </blockquote>
+  ),
+  hr: () => <hr className="my-3 border-slate-200" />,
+  a: ({ href, children }) => (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-blue-600 underline hover:text-blue-800 font-medium"
+    >
+      {children}
+    </a>
+  ),
+  code: ({ inline, className, children }) => {
+    const isBlock = !inline && (className?.includes("language-") || String(children).includes("\n"));
+    if (isBlock) {
+      return (
+        <pre className="bg-slate-900 text-slate-100 rounded-xl p-3 my-2 overflow-x-auto text-[11px] sm:text-xs font-mono leading-relaxed">
+          <code>{children}</code>
+        </pre>
+      );
+    }
+    return (
+      <code className="bg-slate-100 text-blue-700 px-1.5 py-0.5 rounded text-[11px] font-mono border border-slate-200/60">
+        {children}
+      </code>
+    );
+  },
+  table: ({ children }) => (
+    <div className="my-2.5 overflow-x-auto rounded-xl border border-slate-200 shadow-2xs">
+      <table className="w-full text-left border-collapse text-xs">
+        {children}
+      </table>
+    </div>
+  ),
+  thead: ({ children }) => (
+    <thead className="bg-[#0A2540] text-white text-[11px] uppercase tracking-wider">
+      {children}
+    </thead>
+  ),
+  tbody: ({ children }) => (
+    <tbody className="divide-y divide-slate-100 bg-white">{children}</tbody>
+  ),
+  tr: ({ children }) => (
+    <tr className="hover:bg-slate-50/70 transition-colors">{children}</tr>
+  ),
+  th: ({ children }) => (
+    <th className="py-2 px-3 font-bold whitespace-nowrap">{children}</th>
+  ),
+  td: ({ children }) => (
+    <td className="py-2 px-3 text-slate-700 align-top">{children}</td>
+  ),
+};
+
 /**
- * Parser blok Markdown lengkap: heading (#, ##, ###), bullet point, numbered list, bold, italic
+ * Renderer Markdown Lengkap (GFM: Tabel, List Bersarang, Code Block, Blockquote, Heading, Bold/Italic)
  */
-function FormattedText({ text }) {
+function FormattedText({ text, inline = false }) {
   if (!text) return null;
-  const lines = String(text).split("\n");
+  const content = String(text);
+
+  if (inline) {
+    return (
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          ...MARKDOWN_COMPONENTS,
+          p: ({ children }) => <span>{children}</span>,
+        }}
+      >
+        {content}
+      </ReactMarkdown>
+    );
+  }
 
   return (
     <div className="space-y-2 text-xs sm:text-sm text-slate-700 leading-relaxed">
-      {lines.map((line, lIdx) => {
-        const trimmed = line.trim();
-        if (!trimmed) return <div key={lIdx} className="h-1" />;
-
-        // Header Markdown (###, ##, #)
-        if (trimmed.startsWith("### ")) {
-          return (
-            <h4
-              key={lIdx}
-              className="font-bold text-slate-900 text-sm sm:text-base mt-2.5 mb-1 text-[#0A2540]"
-            >
-              {renderFormattedInline(trimmed.replace(/^###\s+/, ""))}
-            </h4>
-          );
-        }
-        if (trimmed.startsWith("## ")) {
-          return (
-            <h3
-              key={lIdx}
-              className="font-bold text-slate-900 text-base sm:text-lg mt-3 mb-1 text-[#0A2540]"
-            >
-              {renderFormattedInline(trimmed.replace(/^##\s+/, ""))}
-            </h3>
-          );
-        }
-        if (trimmed.startsWith("# ")) {
-          return (
-            <h2
-              key={lIdx}
-              className="font-extrabold text-slate-900 text-lg sm:text-xl mt-3.5 mb-1.5 text-[#0A2540]"
-            >
-              {renderFormattedInline(trimmed.replace(/^#\s+/, ""))}
-            </h2>
-          );
-        }
-
-        // Bullet Point (- atau *)
-        if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
-          return (
-            <div key={lIdx} className="flex items-start gap-2 pl-2">
-              <span className="text-blue-600 font-bold leading-none mt-1 shrink-0">
-                •
-              </span>
-              <span className="flex-1">
-                {renderFormattedInline(trimmed.replace(/^[-*]\s+/, ""))}
-              </span>
-            </div>
-          );
-        }
-
-        // Numbered List (1. atau 2.)
-        const numMatch = trimmed.match(/^(\d+)\.\s+(.*)/);
-        if (numMatch) {
-          return (
-            <div key={lIdx} className="flex items-start gap-2 pl-2">
-              <span className="font-bold text-blue-700 text-xs shrink-0 mt-0.5 min-w-[14px]">
-                {numMatch[1]}.
-              </span>
-              <span className="flex-1">
-                {renderFormattedInline(numMatch[2])}
-              </span>
-            </div>
-          );
-        }
-
-        // Paragraf biasa
-        return <p key={lIdx}>{renderFormattedInline(line)}</p>;
-      })}
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
+        {content}
+      </ReactMarkdown>
     </div>
   );
 }
@@ -244,16 +335,7 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
               // Assistant
               let structured = msg.structured;
               if (!structured && msg.content) {
-                try {
-                  const cleaned = msg.content
-                    .replace(/^```json\s*/i, "")
-                    .replace(/```\s*$/i, "")
-                    .trim();
-                  const parsed = JSON.parse(cleaned);
-                  if (parsed.intro || parsed.priorities || parsed.actionPlan) {
-                    structured = parsed;
-                  }
-                } catch (_) {}
+                structured = parseStructuredContent(msg.content);
               }
 
               const hasStructured = Boolean(
@@ -271,11 +353,18 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
                     hour: "2-digit",
                     minute: "2-digit",
                   }) + " WIB",
-                intro: structured?.intro || (!hasStructured ? msg.content : ""),
+                intro:
+                  structured?.intro ||
+                  (hasStructured
+                    ? "Berikut analisis rekomendasi terkonteks untuk usaha Anda:"
+                    : ""),
                 priorities: structured?.priorities || null,
                 actionPlan: structured?.actionPlan || null,
                 rawText: !hasStructured ? msg.content : "",
-                sources: msg.sources || [],
+                sources:
+                  structured?.sources && structured.sources.length > 0
+                    ? structured.sources
+                    : msg.sources || [],
               };
             });
             setMessages(mapped);
@@ -513,21 +602,13 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
           sources = data.structured.sources;
         }
       } else if (typeof data.answer === "string") {
-        try {
-          const cleaned = data.answer
-            .replace(/^```json\s*/i, "")
-            .replace(/```\s*$/i, "")
-            .trim();
-          const parsed = JSON.parse(cleaned);
-          if (parsed.intro || parsed.priorities || parsed.actionPlan) {
-            intro = parsed.intro || "";
-            priorities = parsed.priorities || null;
-            actionPlan = parsed.actionPlan || null;
-            if (parsed.sources) sources = parsed.sources;
-          } else {
-            rawText = data.answer;
-          }
-        } catch {
+        const parsed = parseStructuredContent(data.answer);
+        if (parsed) {
+          intro = parsed.intro || "";
+          priorities = parsed.priorities || null;
+          actionPlan = parsed.actionPlan || null;
+          if (parsed.sources) sources = parsed.sources;
+        } else {
           rawText = data.answer;
         }
       }
@@ -969,10 +1050,10 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
                                   )}
                                 </div>
                                 <h4 className="text-xs sm:text-sm font-bold text-slate-900 leading-snug">
-                                  {renderFormattedInline(item.title)}
+                                  <FormattedText text={item.title} inline />
                                 </h4>
                                 <div className="text-[11px] sm:text-xs text-slate-600 mt-1.5 leading-relaxed">
-                                  {renderFormattedInline(item.desc)}
+                                  <FormattedText text={item.desc} inline />
                                 </div>
                               </div>
                             );
@@ -989,10 +1070,10 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
                           />
                           <div>
                             <h4 className="text-xs sm:text-sm font-bold text-[#0A2540]">
-                              {renderFormattedInline(msg.actionPlan.title || "Target Aksi Cepat 60 Hari")}
+                              <FormattedText text={msg.actionPlan.title || "Target Aksi Cepat 60 Hari"} inline />
                             </h4>
                             <div className="text-xs sm:text-sm text-[#1E3A8A] font-medium mt-1 leading-relaxed">
-                              {renderFormattedInline(msg.actionPlan.desc)}
+                              <FormattedText text={msg.actionPlan.desc} />
                             </div>
                           </div>
                         </div>

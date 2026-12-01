@@ -1088,19 +1088,19 @@ export default function BusinessProfilePage({ onLogout, onNavigate }) {
                                 <div className="text-[11px] text-slate-500">
                                   Kelayakan Lokasi (Kec. {latestLocation.district || "Semarang"})
                                 </div>
+                                <span
+                                  className={`text-[11px] font-bold px-2 py-1 rounded-md shrink-0 ${
+                                    latestLocation.category === "LAYAK"
+                                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                      : latestLocation.category === "DIPERTIMBANGKAN"
+                                      ? "bg-amber-50 text-amber-700 border border-amber-200"
+                                      : "bg-red-50 text-red-700 border border-red-200"
+                                  }`}
+                                >
+                                  SAW: {Number(latestLocation.score).toFixed(1)}
+                                </span>
                               </div>
                             </div>
-                            <span
-                              className={`text-[11px] font-bold px-2 py-1 rounded-md shrink-0 ${
-                                latestLocation.category === "LAYAK"
-                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                  : latestLocation.category === "DIPERTIMBANGKAN"
-                                  ? "bg-amber-50 text-amber-700 border border-amber-200"
-                                  : "bg-red-50 text-red-700 border border-red-200"
-                              }`}
-                            >
-                              SAW: {Number(latestLocation.score).toFixed(1)}
-                            </span>
                           </div>
                         )}
 

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import TopNavbar from "./TopNavbar";
 import populationDensityData from "../data/population_density.json";
 import {
@@ -31,7 +31,30 @@ import {
   Layers,
   Scale,
   Users,
+  AlertTriangle,
+  Loader2,
+  Database,
 } from "lucide-react";
+
+const PROVINCE_COORDS = {
+  "Banten": { lat: -6.12, lng: 106.1503 },
+  "DKI Jakarta": { lat: -6.2088, lng: 106.8456 },
+  "Jawa Barat": { lat: -6.9175, lng: 107.6191 },
+  "Jawa Tengah": { lat: -6.9932, lng: 110.4203 },
+  "DI Yogyakarta": { lat: -7.7956, lng: 110.3695 },
+  "Jawa Timur": { lat: -7.2575, lng: 112.7521 },
+};
+
+function getAuthHeaders() {
+  const token =
+    localStorage.getItem("token") ||
+    sessionStorage.getItem("token") ||
+    localStorage.getItem("nexum_token") ||
+    "";
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+  return headers;
+}
 
 // Master Data Wilayah Pulau Jawa (6 Provinsi dan Daftar Kota/Kabupaten)
 const JAVA_REGIONS = {
@@ -237,6 +260,63 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
   const [marketPotential, setMarketPotential] = useState("4");
   const [isSaved, setIsSaved] = useState(false);
 
+  // State Integrasi Database
+  const [isSaving, setIsSaving] = useState(false);
+  const [isCompareSaving, setIsCompareSaving] = useState(false);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(true);
+  const [savedHistory, setSavedHistory] = useState([]);
+  const [notification, setNotification] = useState(null);
+
+  const fetchLocationHistory = async (populateFormWithLatest = false) => {
+    setIsLoadingHistory(true);
+    try {
+      const headers = getAuthHeaders();
+      let res;
+      try {
+        res = await fetch("/api/location/history?limit=10", { headers });
+      } catch (_) {
+        res = await fetch("http://localhost:5000/api/location/history?limit=10", { headers });
+      }
+
+      if (res && res.ok) {
+        const json = await res.json();
+        const records = json.data || [];
+        setSavedHistory(records);
+
+        if (populateFormWithLatest && records.length > 0) {
+          const latest = records[0];
+          const det = latest.details || {};
+          if (det.province && JAVA_REGIONS[det.province]) {
+            setSelectedProvince(det.province);
+            if (det.city && JAVA_REGIONS[det.province].includes(det.city)) {
+              setSelectedCity(det.city);
+            }
+          }
+          if (latest.district && latest.district !== "Area Lokasi") {
+            setDistrictOrArea(latest.district);
+          } else if (latest.locationName) {
+            setDistrictOrArea(latest.locationName.replace(/^Area\s+/i, ""));
+          }
+          if (latest.rentCost !== undefined) setRentCost(String(Math.round(Number(latest.rentCost))));
+          if (latest.competitorCount !== undefined) setCompetitors(String(latest.competitorCount));
+          if (latest.accessibility !== undefined) setAccessibility(String(latest.accessibility));
+          if (latest.marketPotential !== undefined) setMarketPotential(String(latest.marketPotential));
+        }
+      } else {
+        setSavedHistory([]);
+      }
+    } catch (err) {
+      console.warn("Gagal memuat riwayat lokasi dari backend:", err);
+      setSavedHistory([]);
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchLocationHistory(true);
+  }, []);
+
   // Data Kepadatan Penduduk BPS Wilayah Aktif
   const activeDensity = useMemo(() => {
     return getPopulationDensity(selectedProvince, selectedCity);
@@ -299,33 +379,31 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
   ]);
   const [isCompareSaved, setIsCompareSaved] = useState(false);
 
-  // Bobot SAW Tunggal: Biaya Sewa 30%, Kompetitor 25%, Aksesibilitas 20%, Potensi Pasar 25%
+  // Bobot SAW Tunggal (diselaraskan persis dengan backend locationService.evaluateLocation):
+  // Biaya Sewa 30%, Kompetitor 25%, Aksesibilitas 20%, Potensi Pasar 25%, benchmarkRent = 10.000.000
   const calculateSaw = () => {
-    // Normalisasi Biaya Sewa (Cost attribute)
-    const costVal = parseFloat(rentCost) || 4500000;
-    const r1 = Math.min(1.0, Math.max(0.2, (3000000 / costVal) * 1.2));
+    const benchmarkRent = 10000000;
+    const costVal = Math.max(1, parseFloat(rentCost) || 4500000);
+    const r1 = Math.min(1.0, benchmarkRent / costVal);
 
-    // Normalisasi Kompetitor (Cost attribute)
-    const compVal = parseInt(competitors, 10) || 3;
-    const r2 =
-      compVal <= 1 ? 1.0 : compVal <= 3 ? 0.6 : compVal <= 5 ? 0.4 : 0.2;
+    const compVal = Math.max(0, parseInt(competitors, 10) || 0);
+    const r2 = 1.0 / (1.0 + compVal / 4.0);
 
-    // Normalisasi Aksesibilitas (Benefit attribute, max 5)
-    const r3 = (parseInt(accessibility, 10) || 4) / 5;
+    const accVal = Math.min(5, Math.max(1, parseInt(accessibility, 10) || 4));
+    const r3 = Math.min(1.0, Math.max(0.2, accVal / 5.0));
 
-    // Normalisasi Potensi Pasar (Benefit attribute, max 5)
-    const r4 = (parseInt(marketPotential, 10) || 3) / 5;
+    const mktVal = Math.min(5, Math.max(1, parseInt(marketPotential, 10) || 3));
+    const r4 = Math.min(1.0, Math.max(0.2, mktVal / 5.0));
 
-    // Nilai Preferensi Vi = (w1*r1 + w2*r2 + w3*r3 + w4*r4) * 100
     const score = (r1 * 0.3 + r2 * 0.25 + r3 * 0.2 + r4 * 0.25) * 100;
-    const roundedScore = Math.round(score * 10) / 10;
+    const roundedScore = parseFloat(score.toFixed(2));
 
     return {
       score: roundedScore,
-      r1: Math.round(r1 * 100) / 100,
-      r2: Math.round(r2 * 100) / 100,
-      r3: Math.round(r3 * 100) / 100,
-      r4: Math.round(r4 * 100) / 100,
+      r1: parseFloat(r1.toFixed(4)),
+      r2: parseFloat(r2.toFixed(4)),
+      r3: parseFloat(r3.toFixed(4)),
+      r4: parseFloat(r4.toFixed(4)),
       isFeasible: roundedScore >= 65.0,
     };
   };
@@ -500,44 +578,71 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
     setActiveSubView("single");
   };
 
-  // Simpan hasil komparasi ke Riwayat Analisis
-  const handleSaveCompareToHistory = () => {
+  // Helper kirim 1 evaluasi lokasi ke backend API
+  const postLocationToBackend = async (payload) => {
+    const headers = getAuthHeaders();
+    let response;
     try {
-      const stored = JSON.parse(
-        localStorage.getItem("nexum_location_history") || "[]"
-      );
-      const now = new Date();
-      const dateStr = now.toLocaleDateString("id-ID", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
+      response = await fetch("/api/location/analysis", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
       });
-
-      const newEntries = multiSawResults.map((c) => ({
-        id: `LOC-${Date.now().toString().slice(-5)}-${c.rank}`,
-        date: dateStr,
-        name: `[Komparasi #${c.rank}] ${c.name} - ${c.district}`,
-        category: `${c.city} • ${c.province}`,
-        coordinates: "-",
-        score: c.score,
-        status: c.isFeasible ? "LAYAK" : "TIDAK LAYAK",
-        factors: `Peringkat ${c.rank} dari ${multiSawResults.length} Lokasi | Sewa Rp ${Number(
-          c.rentCost
-        ).toLocaleString("id-ID")} | ${c.competitors} Kompetitor`,
-      }));
-
-      localStorage.setItem(
-        "nexum_location_history",
-        JSON.stringify([...newEntries, ...stored])
-      );
-    } catch (e) {
-      console.warn("Gagal menyimpan komparasi ke riwayat:", e);
+    } catch (_) {
+      response = await fetch("http://localhost:5000/api/location/analysis", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
+      });
     }
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(json.message || `Gagal menyimpan analisis lokasi (${response.status}).`);
+    }
+    return json.data;
+  };
 
-    setIsCompareSaved(true);
-    setTimeout(() => setIsCompareSaved(false), 3000);
+  // Simpan hasil komparasi ke Database via Backend API
+  const handleSaveCompareToHistory = async () => {
+    if (isCompareSaving) return;
+    setIsCompareSaving(true);
+    setNotification(null);
+
+    try {
+      // Simpan semua kandidat dari ranking terendah ke tertinggi agar yang tertinggi berada di paling atas (latest)
+      const ordered = [...multiSawResults].sort((a, b) => b.rank - a.rank);
+      for (const c of ordered) {
+        const coords = PROVINCE_COORDS[c.province] || { lat: -6.9932, lng: 110.4203 };
+        const cleanArea = (c.district || c.name || "Lokasi Alternatif").trim();
+        await postLocationToBackend({
+          candidateName: `[Komparasi #${c.rank}] ${c.name} - ${cleanArea}`.slice(0, 150),
+          address: `${cleanArea}, ${c.city}, ${c.province}`.slice(0, 500),
+          province: c.province,
+          city: c.city,
+          latitude: coords.lat,
+          longitude: coords.lng,
+          rentCost: Math.max(1, Number(c.rentCost) || 4500000),
+          competitorCount: Math.max(0, parseInt(c.competitors, 10) || 0),
+          accessibility: Math.min(5, Math.max(1, parseInt(c.accessibility, 10) || 3)),
+          marketPotential: Math.min(5, Math.max(1, parseInt(c.marketPotential, 10) || 3)),
+        });
+      }
+
+      setIsCompareSaved(true);
+      setNotification({
+        type: "success",
+        message: `${multiSawResults.length} kandidat lokasi komparasi berhasil disimpan ke database!`,
+      });
+      await fetchLocationHistory(false);
+      setTimeout(() => setIsCompareSaved(false), 3500);
+    } catch (err) {
+      setNotification({
+        type: "error",
+        message: err.message || "Gagal menyimpan hasil komparasi ke database.",
+      });
+    } finally {
+      setIsCompareSaving(false);
+    }
   };
 
   const handleUseSample = () => {
@@ -556,52 +661,86 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
     setAccessibility("4");
     setMarketPotential("3");
     setIsSaved(false);
+    setNotification(null);
   };
 
-  const handleSaveToHistory = () => {
+  const handleSaveToHistory = async () => {
+    if (isSaving) return;
+    setIsSaving(true);
+    setNotification(null);
+
     try {
-      const stored = JSON.parse(
-        localStorage.getItem("nexum_location_history") || "[]"
-      );
-      const now = new Date();
-      const dateStr = now.toLocaleDateString("id-ID", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
+      const coords = PROVINCE_COORDS[selectedProvince] || { lat: -6.9932, lng: 110.4203 };
+      const cleanArea = (districtOrArea || `Lokasi di ${selectedCity || "Semarang"}`).trim();
+      const candidateName =
+        cleanArea.length >= 2 ? cleanArea : `Area ${selectedCity || "Lokasi"}`;
+      const address = `${cleanArea}, ${selectedCity || "Kota Semarang"}, ${selectedProvince || "Jawa Tengah"}`;
+
+      await postLocationToBackend({
+        candidateName: candidateName.slice(0, 150),
+        address: address.length >= 5 ? address.slice(0, 500) : `${address} Indonesia`,
+        province: selectedProvince,
+        city: selectedCity,
+        latitude: coords.lat,
+        longitude: coords.lng,
+        rentCost: Math.max(1, parseFloat(rentCost) || 4500000),
+        competitorCount: Math.max(0, parseInt(competitors, 10) || 0),
+        accessibility: Math.min(5, Math.max(1, parseInt(accessibility, 10) || 4)),
+        marketPotential: Math.min(5, Math.max(1, parseInt(marketPotential, 10) || 3)),
       });
 
-      const newEntry = {
-        id: `LOC-${Date.now().toString().slice(-6)}`,
-        date: dateStr,
-        name: districtOrArea
-          ? `Area ${districtOrArea}`
-          : `Lokasi di ${selectedCity || "Semarang"}`,
-        category: `${selectedCity || "Kota Semarang"} • ${
-          selectedProvince || "Jawa Tengah"
-        }`,
-        coordinates: "-",
-        score: sawResult.score,
-        status: sawResult.isFeasible ? "LAYAK" : "TIDAK LAYAK",
-        factors: `Biaya Sewa (Rp ${parseInt(
-          rentCost || 0,
-          10
-        ).toLocaleString("id-ID")}) / Kompetitor (${competitors || 0} Usaha) / Kepadatan (${activeDensity.density.toLocaleString("id-ID")} ${activeDensity.unit})`,
-        density: activeDensity.density,
-        densityCategory: activeDensity.category,
-      };
-
-      localStorage.setItem(
-        "nexum_location_history",
-        JSON.stringify([newEntry, ...stored])
-      );
-    } catch (e) {
-      console.warn("Gagal menyimpan ke riwayat lokasi:", e);
+      setIsSaved(true);
+      setNotification({
+        type: "success",
+        message: "Hasil evaluasi lokasi SAW berhasil disimpan ke database!",
+      });
+      await fetchLocationHistory(false);
+      setTimeout(() => setIsSaved(false), 3500);
+    } catch (err) {
+      setNotification({
+        type: "error",
+        message: err.message || "Gagal menyimpan evaluasi lokasi ke database.",
+      });
+    } finally {
+      setIsSaving(false);
     }
+  };
 
-    setIsSaved(true);
-    setTimeout(() => setIsSaved(false), 3000);
+  const handleDeleteSavedLocation = async (id) => {
+    try {
+      const headers = getAuthHeaders();
+      let res;
+      try {
+        res = await fetch(`/api/location/${id}`, { method: "DELETE", headers });
+      } catch (_) {
+        res = await fetch(`http://localhost:5000/api/location/${id}`, { method: "DELETE", headers });
+      }
+      if (res && res.ok) {
+        setSavedHistory((prev) => prev.filter((item) => item.id !== id));
+      }
+    } catch (err) {
+      console.warn("Gagal menghapus riwayat lokasi:", err);
+    }
+  };
+
+  const handleLoadSavedLocation = (record) => {
+    const det = record.details || {};
+    if (det.province && JAVA_REGIONS[det.province]) {
+      setSelectedProvince(det.province);
+      if (det.city && JAVA_REGIONS[det.province].includes(det.city)) {
+        setSelectedCity(det.city);
+      }
+    }
+    if (record.district && record.district !== "Area Lokasi") {
+      setDistrictOrArea(record.district);
+    } else if (record.locationName) {
+      setDistrictOrArea(record.locationName.replace(/^Area\s+/i, ""));
+    }
+    setRentCost(String(Math.round(Number(record.rentCost || 4500000))));
+    setCompetitors(String(record.competitorCount ?? 3));
+    setAccessibility(String(record.accessibility ?? 4));
+    setMarketPotential(String(record.marketPotential ?? 3));
+    setActiveSubView("single");
   };
 
   const menuItems = [
@@ -720,6 +859,33 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
                 </button>
               </div>
             </div>
+
+            {/* Banner Notifikasi Status Penyimpanan Database */}
+            {notification && (
+              <div
+                className={`rounded-xl px-4 py-3 text-xs sm:text-sm font-medium flex items-center justify-between gap-3 border shadow-xs ${
+                  notification.type === "error"
+                    ? "bg-red-50 border-red-200 text-red-800"
+                    : "bg-emerald-50 border-emerald-200 text-emerald-800"
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  {notification.type === "error" ? (
+                    <AlertTriangle size={16} className="text-red-600 shrink-0" />
+                  ) : (
+                    <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+                  )}
+                  <span>{notification.message}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNotification(null)}
+                  className="text-xs font-bold opacity-70 hover:opacity-100"
+                >
+                  Tutup
+                </button>
+              </div>
+            )}
 
             {/* VIEW 1: ANALISIS LOKASI TUNGGAL */}
             {activeSubView === "single" ? (
@@ -1155,12 +1321,19 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
                     <button
                       type="button"
                       onClick={handleSaveToHistory}
-                      className="inline-flex items-center gap-1.5 bg-[#0A2540] hover:bg-[#071c33] active:scale-[0.99] text-white text-xs font-semibold px-4 py-2.5 rounded-lg shadow-sm transition-all"
+                      disabled={isSaving}
+                      className="inline-flex items-center gap-1.5 bg-[#0A2540] hover:bg-[#071c33] disabled:opacity-60 active:scale-[0.99] text-white text-xs font-semibold px-4 py-2.5 rounded-lg shadow-sm transition-all"
                     >
-                      <BookmarkPlus size={14} />
+                      {isSaving ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        <BookmarkPlus size={14} />
+                      )}
                       <span>
-                        {isSaved
-                          ? "Tersimpan ke Riwayat!"
+                        {isSaving
+                          ? "Menyimpan ke Database..."
+                          : isSaved
+                          ? "Tersimpan ke Database!"
                           : "Simpan ke Riwayat Analisis"}
                       </span>
                     </button>
@@ -1637,12 +1810,19 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
                     <button
                       type="button"
                       onClick={handleSaveCompareToHistory}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#0A2540] hover:bg-[#071c33] active:scale-[0.99] rounded-lg shadow-sm transition-all self-start sm:self-auto"
+                      disabled={isCompareSaving}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#0A2540] hover:bg-[#071c33] disabled:opacity-60 active:scale-[0.99] rounded-lg shadow-sm transition-all self-start sm:self-auto"
                     >
-                      <BookmarkPlus size={14} />
+                      {isCompareSaving ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        <BookmarkPlus size={14} />
+                      )}
                       <span>
-                        {isCompareSaved
-                          ? "Tersimpan ke Riwayat!"
+                        {isCompareSaving
+                          ? "Menyimpan ke Database..."
+                          : isCompareSaved
+                          ? "Tersimpan ke Database!"
                           : "Simpan Komparasi ke Riwayat Analisis"}
                       </span>
                     </button>
@@ -1801,6 +1981,110 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
                 </div>
               </div>
             )}
+
+            {/* RIWAYAT EVALUASI LOKASI TERSIMPAN DI DATABASE */}
+            <div className="bg-white rounded-xl border border-slate-200/80 p-5 sm:p-6 shadow-sm space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 bg-slate-100 text-[#0A2540] rounded-lg">
+                    <Database size={16} />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Riwayat Evaluasi Lokasi Tersimpan
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Data lokasi riil akun Anda dari database ({savedHistory.length} entri terbaru)
+                    </p>
+                  </div>
+                </div>
+                {onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate("history")}
+                    className="text-xs font-bold text-blue-700 hover:text-blue-900 flex items-center gap-1 hover:underline self-start sm:self-auto"
+                  >
+                    <span>Lihat Semua di Riwayat</span>
+                    <ArrowRight size={13} />
+                  </button>
+                )}
+              </div>
+
+              {isLoadingHistory ? (
+                <div className="flex items-center gap-2 text-xs text-slate-500 py-4">
+                  <Loader2 size={15} className="animate-spin text-blue-600" />
+                  <span>Memuat riwayat analisis lokasi dari database...</span>
+                </div>
+              ) : savedHistory.length === 0 ? (
+                <div className="text-xs text-slate-500 py-4 text-center bg-slate-50/70 rounded-lg border border-dashed border-slate-200">
+                  Belum ada riwayat analisis lokasi yang tersimpan di database untuk akun ini. Klik{" "}
+                  <span className="font-semibold text-slate-700">Simpan ke Riwayat Analisis</span>{" "}
+                  untuk menyimpan evaluasi lokasi pertama Anda.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {savedHistory.slice(0, 6).map((item) => {
+                    const isFeasible = item.category === "LAYAK";
+                    const scoreNum = Number(item.score || 0);
+                    return (
+                      <div
+                        key={item.id}
+                        className="p-3.5 rounded-xl border border-slate-200/80 hover:border-blue-200 bg-slate-50/40 flex items-start justify-between gap-3 transition-all"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-bold text-slate-900 truncate">
+                              {item.locationName}
+                            </span>
+                            <span
+                              className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                                isFeasible
+                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                  : "bg-red-50 text-red-700 border border-red-200"
+                              }`}
+                            >
+                              {isFeasible ? "LAYAK" : "TIDAK LAYAK"}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {item.details?.city
+                              ? `${item.details.city}, ${item.details.province || ""}`
+                              : item.district}{" "}
+                            • Skor SAW:{" "}
+                            <span className="font-bold text-[#0A2540]">
+                              {scoreNum.toFixed(1)}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            Sewa Rp {Number(item.rentCost || 0).toLocaleString("id-ID")} •{" "}
+                            {item.competitorCount} Kompetitor • Terkuat: {item.strongestFactor}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleLoadSavedLocation(item)}
+                            className="px-2.5 py-1.5 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors"
+                            title="Muat parameter ke kalkulator"
+                          >
+                            Muat
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSavedLocation(item.id)}
+                            className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                            title="Hapus riwayat ini"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         </main>
       </div>

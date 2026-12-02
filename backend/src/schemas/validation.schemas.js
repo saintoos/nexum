@@ -90,6 +90,8 @@ const locationAnalysisSchema = z.object({
     .int()
     .min(1, "Skala potensi pasar minimal 1")
     .max(5, "Skala potensi pasar maksimal 5"),
+  province: z.string().trim().max(100).optional(),
+  city: z.string().trim().max(100).optional(),
 });
 
 // ----------------------------------------------------------------------------

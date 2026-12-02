@@ -74,7 +74,10 @@ function formatPeriodMonth(dateString) {
 
 /**
  * Parser berkas Excel di sisi klien (Client-side XLSX Parser)
- * Mendukung standar SAK EMKM dan variasi format pembukuan UMKM umum
+ * Mendukung:
+ * 1. Multi-periode tabular horizontal (kolom Periode, Pendapatan, HPP, ...)
+ * 2. Format vertikal SAK EMKM: Form Praktis ("Input Sederhana UMKM")
+ * 3. Format standar SAK EMKM terpisah ("1. Laba Rugi" & "2. Posisi Keuangan (Neraca)")
  */
 function parseClientExcel(arrayBuffer) {
   if (!arrayBuffer || arrayBuffer.byteLength === 0) {
@@ -82,106 +85,537 @@ function parseClientExcel(arrayBuffer) {
   }
 
   const workbook = XLSX.read(arrayBuffer, { type: "array", cellDates: true });
-  const sheetName = workbook.SheetNames[0];
-  if (!sheetName) {
+  if (!workbook || !workbook.SheetNames || workbook.SheetNames.length === 0) {
     throw new Error("Berkas Excel tidak memiliki lembar kerja (worksheet).");
   }
 
-  const worksheet = workbook.Sheets[sheetName];
-  const rawRows = XLSX.utils.sheet_to_json(worksheet, { defval: null });
-  if (!rawRows || rawRows.length === 0) {
-    throw new Error("Lembar Excel tidak memuat baris data yang dapat diproses.");
-  }
-
   const normalizeKey = (key) =>
-    String(key)
+    String(key || "")
       .toLowerCase()
       .replace(/[^a-z0-9]/g, "");
 
-  const parsedPeriods = [];
+  const parseNumeric = (val) => {
+    if (val === null || val === undefined || val === "") return null;
+    if (typeof val === "number") return isNaN(val) ? null : val;
+    const str = String(val).trim();
+    if (/^\d+-\d+$/.test(str)) return null;
 
-  for (let i = 0; i < rawRows.length; i++) {
-    const row = rawRows[i];
-    const normalizedRow = {};
-    for (const [k, v] of Object.entries(row)) {
-      normalizedRow[normalizeKey(k)] = v;
+    let clean = str.replace(/[Rp\s.]/g, "").replace(/,/g, ".");
+    if (clean.startsWith("(") && clean.endsWith(")")) {
+      clean = "-" + clean.slice(1, -1);
     }
+    const n = parseFloat(clean);
+    return isNaN(n) ? null : n;
+  };
 
-    // 1. Ekstrak Waktu / Tanggal Periode
-    let periodVal =
-      normalizedRow.periodstart ||
-      normalizedRow.periode ||
-      normalizedRow.period ||
-      normalizedRow.bulan ||
-      normalizedRow.tanggal ||
-      normalizedRow.date ||
-      normalizedRow.waktu;
+  const idMonths = {
+    januari: 0, jan: 0,
+    februari: 1, feb: 1,
+    maret: 2, mar: 2,
+    april: 3, apr: 3,
+    mei: 4,
+    juni: 5, jun: 5,
+    juli: 6, jul: 6,
+    agustus: 7, agu: 7, ags: 7,
+    september: 8, sep: 8,
+    oktober: 9, okt: 9,
+    november: 10, nov: 10,
+    desember: 11, des: 11,
+  };
 
-    let periodStart = null;
-    let periodName = "";
-
-    if (periodVal instanceof Date && !isNaN(periodVal.getTime())) {
-      periodStart = periodVal;
-      periodName = periodVal.toLocaleDateString("id-ID", { month: "long", year: "numeric" });
-    } else if (typeof periodVal === "string" && periodVal.trim().length > 0) {
-      const parsedDate = new Date(periodVal);
-      if (!isNaN(parsedDate.getTime())) {
-        periodStart = parsedDate;
-        periodName = parsedDate.toLocaleDateString("id-ID", { month: "long", year: "numeric" });
-      } else {
-        periodName = periodVal.trim();
-        periodStart = new Date(2026, i, 1);
+  const parseIndonesianDate = (str) => {
+    if (!str) return null;
+    if (str instanceof Date && !isNaN(str.getTime())) return str;
+    if (typeof str === "number") {
+      const epoch = new Date(Date.UTC(1899, 11, 30));
+      return new Date(epoch.getTime() + str * 86400000);
+    }
+    const s = String(str).trim();
+    const regex =
+      /(?:periode\s+berakhir\s*:?|per\s*:?|tanggal\s*:?|periode\s*:?)?\s*(\d{1,2})?\s*([a-zA-Z]+)\s*(\d{4})/i;
+    const m = s.match(regex);
+    if (m) {
+      const day = m[1] ? parseInt(m[1], 10) : 1;
+      const mKey = m[2].toLowerCase();
+      const year = parseInt(m[3], 10);
+      if (idMonths[mKey] !== undefined) {
+        return new Date(Date.UTC(year, idMonths[mKey], day));
       }
-    } else if (typeof periodVal === "number") {
-      const excelEpoch = new Date(Date.UTC(1899, 11, 30));
-      periodStart = new Date(excelEpoch.getTime() + periodVal * 86400000);
-      periodName = periodStart.toLocaleDateString("id-ID", { month: "long", year: "numeric" });
     }
+    const isoParsed = new Date(s);
+    if (!isNaN(isoParsed.getTime())) return isoParsed;
+    return null;
+  };
 
-    if (!periodStart) {
-      periodStart = new Date(2026, i, 1);
-      periodName = periodStart.toLocaleDateString("id-ID", { month: "long", year: "numeric" });
-    }
+  const sheetsData = [];
+  let globalDetectedDate = null;
 
-    // Helper ekstraksi angka aman
-    const getNum = (keys, fallback = 0) => {
-      for (const k of keys) {
-        if (normalizedRow[k] !== undefined && normalizedRow[k] !== null && normalizedRow[k] !== "") {
-          const cleanStr = String(normalizedRow[k]).replace(/[^0-9.-]/g, "");
-          const num = parseFloat(cleanStr);
-          if (!isNaN(num)) return num;
+  for (const name of workbook.SheetNames) {
+    const ws = workbook.Sheets[name];
+    if (!ws) continue;
+    const grid = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null });
+    sheetsData.push({ sheetName: name, grid });
+
+    if (!globalDetectedDate) {
+      for (let r = 0; r < Math.min(6, grid.length); r++) {
+        const rowStr = (grid[r] || []).map((c) => String(c || "")).join(" ");
+        const dt = parseIndonesianDate(rowStr);
+        if (dt) {
+          globalDetectedDate = dt;
+          break;
         }
       }
-      return fallback;
-    };
-
-    // Ekstrak parameter keuangan
-    let revenue = getNum(["revenue", "pendapatan", "omzet", "omset", "penjualan", "sales", "pemasukan", "income"], 0);
-    let cogs = getNum(["cogs", "hpp", "hargapokokpenjualan", "bebanpokok", "bebanpokokpendapatan", "hargapokok"], 0);
-    let operatingExpense = getNum(["operatingexpense", "operatingexpenses", "bebanoperasional", "biayaoperasional", "beban", "biaya", "pengeluaran", "opex"], 0);
-
-    let totalExpenses = getNum(["totalexpenses", "totalbeban", "totalbiaya", "totalpengeluaran"], cogs + operatingExpense);
-    if (totalExpenses > 0 && cogs === 0 && operatingExpense === 0) {
-      cogs = Math.round(totalExpenses * 0.6);
-      operatingExpense = totalExpenses - cogs;
-    } else if (totalExpenses === 0) {
-      totalExpenses = cogs + operatingExpense;
     }
+  }
 
-    let netIncome = getNum(["netincome", "netprofit", "lababersih", "laba", "profit", "keuntungan"], revenue - totalExpenses);
+  // =========================================================================
+  // METODE 1: Deteksi Format Horizontal Tabular (Tiap baris = 1 Periode)
+  // =========================================================================
+  for (const { grid } of sheetsData) {
+    for (let r = 0; r < Math.min(10, grid.length); r++) {
+      const rowClean = (grid[r] || []).map((c) => normalizeKey(c));
+      const hasPeriode = rowClean.some(
+        (c) =>
+          c.includes("periode") ||
+          c.includes("bulan") ||
+          c.includes("tanggal") ||
+          c.includes("date")
+      );
+      const hasRevenue = rowClean.some(
+        (c) =>
+          c.includes("pendapatan") ||
+          c.includes("revenue") ||
+          c.includes("omzet") ||
+          c.includes("penjualan")
+      );
+      const hasExpenses = rowClean.some(
+        (c) => c.includes("hpp") || c.includes("cogs") || c.includes("beban")
+      );
 
-    let currentAssets = getNum(["currentassets", "asetlancar", "aktivalancar", "kas", "cash"], revenue > 0 ? Math.round(revenue * 1.1) : 10000000);
-    let inventory = getNum(["inventory", "persediaan", "stok", "stock"], Math.round(currentAssets * 0.25));
-    let totalAssets = getNum(["totalassets", "totalaset", "totalaktiva"], Math.round(currentAssets * 1.8));
-    let currentLiabilities = getNum(["currentliabilities", "liabilitaslancar", "utanglancar", "kewajibanlancar", "utang", "hutang"], Math.round(currentAssets * 0.6));
-    let totalLiabilities = getNum(["totalliabilities", "totalliabilitas", "totalutang", "totalkewajiban", "totalhutang"], Math.round(currentLiabilities * 1.3));
-    let equity = getNum(["equity", "ekuitas", "modal"], Math.max(1000000, totalAssets - totalLiabilities));
+      if (hasPeriode && (hasRevenue || hasExpenses)) {
+        const headerRow = grid[r];
+        const dataRows = grid.slice(r + 1);
+        const periods = [];
 
-    parsedPeriods.push({
-      id: `p-${i + 1}`,
-      periodStart: periodStart.toISOString().slice(0, 10),
-      periodDate: periodStart.toISOString().slice(0, 10),
-      periodName: periodName || `Periode ${i + 1}`,
+        for (let dr = 0; dr < dataRows.length; dr++) {
+          const dRow = dataRows[dr];
+          if (!dRow || dRow.length === 0) continue;
+
+          const obj = {};
+          headerRow.forEach((h, idx) => {
+            if (h) {
+              const k = normalizeKey(h);
+              obj[k] = dRow[idx];
+            }
+          });
+
+          const pVal =
+            obj.periode || obj.period || obj.bulan || obj.tanggal || obj.date;
+          let pStart = parseIndonesianDate(pVal);
+          if (!pStart && dRow.every((v) => v === null || v === "")) continue;
+          if (!pStart) pStart = new Date(2026, dr, 1);
+
+          const getNum = (keys, fallback = 0) => {
+            for (const k of keys) {
+              if (
+                obj[k] !== undefined &&
+                obj[k] !== null &&
+                obj[k] !== ""
+              ) {
+                const n = parseNumeric(obj[k]);
+                if (n !== null) return n;
+              }
+            }
+            return fallback;
+          };
+
+          const revenue = getNum(
+            ["revenue", "pendapatan", "omzet", "omset", "penjualan", "sales"],
+            0
+          );
+          const cogs = getNum(
+            ["cogs", "hpp", "hargapokokpenjualan", "bebanpokok", "hargapokok"],
+            0
+          );
+          const opex = getNum(
+            ["operatingexpense", "bebanoperasional", "biayaoperasional", "opex"],
+            0
+          );
+          const net = getNum(
+            ["netincome", "lababersih", "laba", "netprofit", "profit"],
+            revenue - cogs - opex
+          );
+          const curAss = getNum(
+            ["currentassets", "asetlancar", "aktivalancar", "kas"],
+            0
+          );
+          const inv = getNum(["inventory", "persediaan", "stok", "stock"], 0);
+          const totAss = getNum(
+            ["totalassets", "totalaset", "totalaktiva"],
+            curAss
+          );
+          const curLiab = getNum(
+            [
+              "currentliabilities",
+              "liabilitaslancar",
+              "utanglancar",
+              "kewajibanlancar",
+            ],
+            0
+          );
+          const totLiab = getNum(
+            ["totalliabilities", "totalliabilitas", "totalutang"],
+            curLiab
+          );
+          const eq = getNum(
+            ["equity", "ekuitas", "modal"],
+            totAss - totLiab
+          );
+
+          if (
+            revenue !== 0 ||
+            cogs !== 0 ||
+            opex !== 0 ||
+            curAss !== 0 ||
+            totAss !== 0 ||
+            net !== 0
+          ) {
+            const periodName = pStart.toLocaleDateString("id-ID", {
+              month: "long",
+              year: "numeric",
+            });
+            periods.push({
+              id: `p-${dr + 1}`,
+              periodStart: pStart.toISOString().slice(0, 10),
+              periodDate: pStart.toISOString().slice(0, 10),
+              periodName,
+              revenue,
+              cogs,
+              operatingExpense: opex,
+              operatingExpenses: opex,
+              totalExpenses: cogs + opex,
+              netIncome: net,
+              netProfit: net,
+              currentAssets: curAss,
+              inventory: inv,
+              totalAssets: totAss,
+              currentLiabilities: curLiab,
+              totalLiabilities: totLiab,
+              equity: eq,
+            });
+          }
+        }
+
+        if (periods.length > 0) {
+          periods.sort(
+            (a, b) =>
+              new Date(a.periodStart).getTime() -
+              new Date(b.periodStart).getTime()
+          );
+          return periods;
+        }
+      }
+    }
+  }
+
+  // =========================================================================
+  // METODE 2: Ekstraksi Laporan Keuangan SAK EMKM Vertikal
+  // =========================================================================
+  const extractAccountPairs = (grid) => {
+    const pairs = [];
+    for (let r = 0; r < grid.length; r++) {
+      const row = grid[r] || [];
+      for (let c = 0; c < row.length; c++) {
+        const cell = row[c];
+        if (cell === null || cell === undefined || cell === "") continue;
+
+        if (typeof cell === "string") {
+          const trimmed = cell.trim();
+          if (trimmed.length >= 2 && !/^\d+-\d+$/.test(trimmed)) {
+            for (let nextC = c + 1; nextC < row.length; nextC++) {
+              const nextVal = row[nextC];
+              if (nextVal === null || nextVal === undefined || nextVal === "")
+                continue;
+
+              if (typeof nextVal === "string") {
+                const cleanNext = nextVal.trim();
+                if (/^\d+-\d+$/.test(cleanNext)) continue;
+                if (/^(laba\s*rugi|neraca.*)$/i.test(cleanNext)) continue;
+                if (cleanNext.length > 20) break;
+              }
+
+              const num = parseNumeric(nextVal);
+              if (num !== null) {
+                pairs.push({
+                  label: trimmed,
+                  clean: normalizeKey(trimmed),
+                  val: num,
+                });
+                c = nextC;
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+    return pairs;
+  };
+
+  const simpleInputSheet =
+    sheetsData.find((s) => {
+      const k = normalizeKey(s.sheetName);
+      return (
+        k.includes("inputsederhana") ||
+        k.includes("templatepraktis") ||
+        k.includes("sederhana")
+      );
+    }) || (sheetsData.length === 1 ? sheetsData[0] : null);
+
+  const labaRugiSheet = sheetsData.find((s) => {
+    const k = normalizeKey(s.sheetName);
+    return (
+      (k.includes("labarugi") || k.includes("incomestatement")) &&
+      !k.includes("inputsederhana")
+    );
+  });
+
+  const neracaSheet = sheetsData.find((s) => {
+    const k = normalizeKey(s.sheetName);
+    return (
+      (k.includes("neraca") ||
+        k.includes("posisikeuangan") ||
+        k.includes("balancesheet")) &&
+      !k.includes("inputsederhana")
+    );
+  });
+
+  let targetItems = [];
+  if (simpleInputSheet) {
+    targetItems = extractAccountPairs(simpleInputSheet.grid);
+  } else {
+    if (labaRugiSheet)
+      targetItems.push(...extractAccountPairs(labaRugiSheet.grid));
+    if (neracaSheet)
+      targetItems.push(...extractAccountPairs(neracaSheet.grid));
+  }
+
+  if (targetItems.length === 0) {
+    for (const s of sheetsData) {
+      targetItems.push(...extractAccountPairs(s.grid));
+    }
+  }
+
+  if (targetItems.length === 0) {
+    throw new Error(
+      "Sheet Excel tidak memuat data laporan keuangan yang dapat diproses."
+    );
+  }
+
+  const findVal = (keywords, fallback = 0) => {
+    for (const kw of keywords) {
+      const cleanKw = normalizeKey(kw);
+      const found = targetItems.find((item) => item.clean === cleanKw);
+      if (found) return found.val;
+    }
+    for (const kw of keywords) {
+      const cleanKw = normalizeKey(kw);
+      const found = targetItems.find((item) => {
+        if (cleanKw === "hpp" && item.clean.includes("totalpengeluaran"))
+          return false;
+        return item.clean.includes(cleanKw);
+      });
+      if (found) return found.val;
+    }
+    return fallback;
+  };
+
+  const sumVal = (keywords) => {
+    let sum = 0;
+    for (const item of targetItems) {
+      for (const kw of keywords) {
+        const cleanKw = normalizeKey(kw);
+        if (item.clean === cleanKw || item.clean.includes(cleanKw)) {
+          sum += item.val;
+          break;
+        }
+      }
+    }
+    return sum;
+  };
+
+  // 1. Pendapatan (Omzet)
+  const revenue = findVal(
+    [
+      "totalpendapatanomzet",
+      "totalpendapatanpenjualan",
+      "jumlahpendapatanusaha",
+      "pendapatanpenjualanretail",
+      "pendapatanpenjualan",
+      "pendapatanusaha",
+      "totalpendapatan",
+      "omzet",
+      "penjualan",
+    ],
+    0
+  );
+
+  // 2. HPP
+  const cogs = findVal(
+    [
+      "hargapokokpenjualanhpp",
+      "bebanpokokpenjualanhpp",
+      "hargapokokpenjualan",
+      "bebanpokokpenjualan",
+      "bebanpokok",
+      "hpp",
+      "cogs",
+    ],
+    0
+  );
+
+  // 3. Beban Operasional
+  let operatingExpense = findVal(
+    ["jumlahbebanoperasional", "totalbebanoperasional"],
+    0
+  );
+
+  if (operatingExpense === 0) {
+    const opexSum = sumVal([
+      "bebangajikaryawan",
+      "bebangaji",
+      "bebansewarukotempat",
+      "bebansewa",
+      "bebanlistrikairinternet",
+      "bebanlistrik",
+      "bebanoperasionallainnya",
+      "bebanperlengkapantokoplastik",
+      "bebanpemeliharaan",
+      "bebanpenyusutan",
+    ]);
+    if (opexSum > 0) {
+      operatingExpense = opexSum;
+    } else {
+      const totalPengeluaran = findVal(
+        ["totalpengeluaranhppsemuabeban", "totalpengeluaran"],
+        0
+      );
+      if (totalPengeluaran > 0 && cogs > 0) {
+        operatingExpense = totalPengeluaran - cogs;
+      }
+    }
+  }
+
+  // 4. Laba Bersih
+  const netIncome = findVal(
+    [
+      "labarugibersihbulanini",
+      "labarugibersihusahanetprofit",
+      "labarugibersihusaha",
+      "labarugibersih",
+      "lababersih",
+    ],
+    revenue - cogs - operatingExpense
+  );
+
+  // 5. Aset Lancar
+  let currentAssets = findVal(
+    ["totalasetlancar", "jumlahasetlancar", "asetlancar"],
+    0
+  );
+  if (currentAssets === 0) {
+    currentAssets = sumVal([
+      "kassaldobank",
+      "kas",
+      "saldobank",
+      "piutangpelanggan",
+      "piutang",
+      "persediaanbarangdagang",
+    ]);
+  }
+
+  // 6. Persediaan
+  const inventory = findVal(
+    [
+      "persediaanbarangdagang",
+      "persediaanbarangdagangan",
+      "persediaanakhir",
+      "persediaan",
+      "stok",
+    ],
+    0
+  );
+
+  // 7. Total Aset
+  let totalAssets = findVal(
+    ["totalkeseluruhanaset", "totalaset", "totalaktiva"],
+    0
+  );
+  if (totalAssets === 0) {
+    const asetTetap = findVal(
+      ["asettetapperalatanrak", "peralatantokoraketalase", "asettetap"],
+      0
+    );
+    totalAssets = currentAssets + asetTetap;
+  }
+
+  // 8. Liabilitas Lancar (Utang Jangka Pendek)
+  let currentLiabilities = findVal(
+    [
+      "totalliabilitaslancarutangjangkapendek",
+      "jumlahliabilitasjangkapendek",
+      "liabilitasjangkapendek",
+      "totalliabilitaslancar",
+      "utanglancar",
+    ],
+    0
+  );
+  if (currentLiabilities === 0) {
+    currentLiabilities = sumVal([
+      "utangusahasupplier",
+      "bebanharusdibayar",
+      "utangusaha",
+      "bebanmasihharusdibayar",
+    ]);
+  }
+
+  // 9. Total Liabilitas (Utang)
+  let totalLiabilities = findVal(
+    [
+      "totalkeseluruhanutangliabilitas",
+      "totalliabilitasutang",
+      "totalliabilitas",
+      "totalutang",
+    ],
+    0
+  );
+  if (totalLiabilities === 0) {
+    const utangJangkaPanjang = findVal(
+      ["utangbankkursisapokok", "utangbankkurmodalkerja", "utangbank"],
+      0
+    );
+    totalLiabilities = currentLiabilities + utangJangkaPanjang;
+  }
+
+  // 10. Ekuitas (Modal)
+  const equity = findVal(
+    ["jumlahekuitas", "modalawalpemilik", "modaldisetorpemilik", "ekuitas"],
+    totalAssets - totalLiabilities
+  );
+
+  const totalExpenses = cogs + operatingExpense;
+  const finalDate = globalDetectedDate || new Date(2026, 8, 30);
+  const periodName = finalDate.toLocaleDateString("id-ID", {
+    month: "long",
+    year: "numeric",
+  });
+
+  return [
+    {
+      id: "p-1",
+      periodStart: finalDate.toISOString().slice(0, 10),
+      periodDate: finalDate.toISOString().slice(0, 10),
+      periodName,
       revenue,
       cogs,
       operatingExpense,
@@ -195,12 +629,8 @@ function parseClientExcel(arrayBuffer) {
       currentLiabilities,
       totalLiabilities,
       equity,
-    });
-  }
-
-  // Urutkan kronologis
-  parsedPeriods.sort((a, b) => new Date(a.periodStart).getTime() - new Date(b.periodStart).getTime());
-  return parsedPeriods;
+    },
+  ];
 }
 
 /**
@@ -534,8 +964,27 @@ export default function FinancialRiskPage({ onLogout, onNavigate }) {
   };
 
   // Generator Analisis Finansial Cerdas AI (Gemini AI + Fallback Cerdas Dinamis)
-  const generateAiFinancialDiagnosis = async (record, periods = []) => {
+  const generateAiFinancialDiagnosis = async (record, periods = [], forceRefresh = false) => {
     if (!record) return;
+
+    const recordKey = record.id || record.code || record.fileName || "default";
+    const cacheKey = `nexum_ai_fin_diag_${recordKey}`;
+
+    // Jika bukan analisis paksa ulang, cek apakah sudah ada hasil analisis AI tersimpan di cache
+    if (!forceRefresh) {
+      try {
+        const raw = localStorage.getItem(cacheKey);
+        if (raw) {
+          const cached = JSON.parse(raw);
+          if (cached && cached.executiveDiagnosis && Array.isArray(cached.tacticalPriorities) && cached.tacticalPriorities.length > 0) {
+            setAiInsights(cached);
+            setIsAiLoading(false);
+            return;
+          }
+        }
+      } catch (_) {}
+    }
+
     setIsAiLoading(true);
 
     const crVal = Number(record.ratios?.CR ?? record.ratios?.currentRatio ?? 0);
@@ -594,7 +1043,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
         response = await fetch("/api/ai/chat", {
           method: "POST",
           headers,
-          body: JSON.stringify({ message: promptMessage, allowContext: true }),
+          body: JSON.stringify({ message: promptMessage, allowContext: true, requestType: "SYSTEM" }),
           signal: controller.signal,
         });
         clearTimeout(timeoutId);
@@ -604,7 +1053,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
         response = await fetch("http://localhost:5000/api/ai/chat", {
           method: "POST",
           headers,
-          body: JSON.stringify({ message: promptMessage, allowContext: true }),
+          body: JSON.stringify({ message: promptMessage, allowContext: true, requestType: "SYSTEM" }),
           signal: controller.signal,
         }).catch(() => null);
         clearTimeout(timeoutId);
@@ -616,11 +1065,15 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
         const clean = text.replace(/```json/g, "").replace(/```/g, "").trim();
         const parsed = JSON.parse(clean);
         if (parsed.executiveDiagnosis && Array.isArray(parsed.tacticalPriorities)) {
-          setAiInsights({
+          const insightData = {
             executiveDiagnosis: parsed.executiveDiagnosis,
             cashFlowHealth: parsed.cashFlowHealth || "",
             tacticalPriorities: parsed.tacticalPriorities,
-          });
+          };
+          setAiInsights(insightData);
+          try {
+            localStorage.setItem(cacheKey, JSON.stringify(insightData));
+          } catch (_) {}
           setIsAiLoading(false);
           return;
         }
@@ -656,44 +1109,27 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
           `Kondisi likuiditas ${crVal.toFixed(2)}x sudah memenuhi prasyarat untuk ekspansi cabang atau pengajuan kemitraan modal baru.`,
         ];
 
-    setAiInsights({
+    const fallbackInsight = {
       executiveDiagnosis: dynamicExecutiveDiagnosis,
       cashFlowHealth: dynamicCashFlow,
       tacticalPriorities: dynamicPriorities,
-    });
+    };
+    setAiInsights(fallbackInsight);
+    try {
+      localStorage.setItem(cacheKey, JSON.stringify(fallbackInsight));
+    } catch (_) {}
     setIsAiLoading(false);
   };
 
-  // 1. Memuat Data Analisis dan Periode Keuangan dari Backend
+  // 1. Memuat Data Analisis dan Periode Keuangan dari Backend (Murni per Akun, Tanpa Cache Global)
   const loadFinancialData = async () => {
     setIsLoadingData(true);
     const token = getAuthToken();
     const headers = { "Content-Type": "application/json" };
     if (token) headers["Authorization"] = `Bearer ${token}`;
 
-    const loadFromLocalStorage = () => {
-      try {
-        const savedLatest = localStorage.getItem("nexum_latest_financial");
-        const savedPeriods = localStorage.getItem("nexum_financial_periods");
-        let parsedRec = null;
-        let parsedP = [];
-        if (savedLatest) {
-          parsedRec = JSON.parse(savedLatest);
-          setFinancialData(parsedRec);
-          setFileName(parsedRec.fileName || "");
-        }
-        if (savedPeriods) {
-          parsedP = JSON.parse(savedPeriods);
-          setFinancialPeriods(parsedP);
-        }
-        if (parsedRec) {
-          generateAiFinancialDiagnosis(parsedRec, parsedP);
-        }
-      } catch (_) {}
-    };
-
     try {
-      // Ambil analisis terbaru
+      // Ambil analisis terbaru milik akun ini
       let historyRes;
       try {
         historyRes = await fetch("/api/financial/history?limit=1", { headers });
@@ -701,21 +1137,24 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
         historyRes = await fetch("http://localhost:5000/api/financial/history?limit=1", { headers });
       }
 
+      let latestRecord = null;
       if (historyRes && historyRes.ok) {
         const historyJson = await historyRes.json();
         const records = historyJson.data || [];
         if (records.length > 0) {
-          setFinancialData(records[0]);
-          setFileName(records[0].fileName || "");
-          generateAiFinancialDiagnosis(records[0], financialPeriods);
+          latestRecord = records[0];
+          setFinancialData(latestRecord);
+          setFileName(latestRecord.fileName || "");
         } else {
-          loadFromLocalStorage();
+          setFinancialData(null);
+          setFileName("");
         }
       } else {
-        loadFromLocalStorage();
+        setFinancialData(null);
+        setFileName("");
       }
 
-      // Ambil rincian baris periode keuangan yang tersimpan
+      // Ambil rincian baris periode keuangan milik akun ini
       let periodsRes;
       try {
         periodsRes = await fetch("/api/financial/periods?limit=12", { headers });
@@ -723,30 +1162,23 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
         periodsRes = await fetch("http://localhost:5000/api/financial/periods?limit=12", { headers });
       }
 
+      let periodsData = [];
       if (periodsRes && periodsRes.ok) {
         const periodsJson = await periodsRes.json();
-        const periodsData = periodsJson.data || [];
-        if (periodsData.length > 0) {
-          setFinancialPeriods(periodsData);
-        } else {
-          const savedPeriods = localStorage.getItem("nexum_financial_periods");
-          if (savedPeriods) {
-            try {
-              setFinancialPeriods(JSON.parse(savedPeriods));
-            } catch (_) {}
-          }
-        }
+        periodsData = periodsJson.data || [];
+        setFinancialPeriods(periodsData);
       } else {
-        const savedPeriods = localStorage.getItem("nexum_financial_periods");
-        if (savedPeriods) {
-          try {
-            setFinancialPeriods(JSON.parse(savedPeriods));
-          } catch (_) {}
-        }
+        setFinancialPeriods([]);
+      }
+
+      if (latestRecord) {
+        generateAiFinancialDiagnosis(latestRecord, periodsData, false);
       }
     } catch (err) {
-      console.warn("Gagal memuat data keuangan dari backend, memuat dari penyimpanan lokal:", err);
-      loadFromLocalStorage();
+      console.warn("Gagal memuat data keuangan dari backend:", err);
+      setFinancialData(null);
+      setFinancialPeriods([]);
+      setFileName("");
     } finally {
       setIsLoadingData(false);
     }
@@ -800,7 +1232,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
       let response;
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 3500);
+        const timeoutId = setTimeout(() => controller.abort(), 15000);
 
         response = await fetch("/api/financial/upload", {
           method: "POST",
@@ -811,7 +1243,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
         clearTimeout(timeoutId);
       } catch (proxyErr) {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 3500);
+        const timeoutId = setTimeout(() => controller.abort(), 15000);
 
         response = await fetch("http://localhost:5000/api/financial/upload", {
           method: "POST",
@@ -823,48 +1255,17 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
       }
 
       if (response && response.ok) {
-        const resJson = await response.json();
-        const record = resJson.data?.analysis || resJson.data;
-        const periods = resJson.data?.periods || [];
-
         setFileName(`${file.name} (${fileSizeStr})`);
         setNotification({
           type: "success",
           message: `Berkas ${file.name} (${fileSizeStr}) berhasil diproses dan tervalidasi standar SAK EMKM!`,
         });
 
-        if (record) {
-          localStorage.setItem("nexum_latest_financial", JSON.stringify(record));
-        }
-        if (periods.length > 0) {
-          localStorage.setItem("nexum_financial_periods", JSON.stringify(periods));
-        }
-
-        // Tambahkan ke nexum_finance_history
-        try {
-          const currentHistory = JSON.parse(localStorage.getItem("nexum_finance_history") || "[]");
-          const nowStr = new Date().toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
-          const newHistoryItem = {
-            id: `FIN-${Date.now().toString().slice(-5)}`,
-            period: periods[periods.length - 1]?.periodDate || "September 2026",
-            file: file.name,
-            riskScore: record?.riskIndex || 65.0,
-            currentRatio: `${record?.ratios?.CR?.toFixed(2) || "1.24"}x`,
-            netMargin: `${((record?.ratios?.NPM || -0.03) * 100).toFixed(1)}%`,
-            status: record?.riskLevel || "WASPADA",
-            note: "Laporan keuangan tervalidasi SAK EMKM.",
-            totalRevenue: periods[periods.length - 1]?.revenue || 45000000,
-            totalExpense: (periods[periods.length - 1]?.cogs || 30000000) + (periods[periods.length - 1]?.operatingExpenses || 16350000),
-            netProfit: periods[periods.length - 1]?.netProfit || -1350000,
-            uploadedAt: nowStr,
-          };
-          localStorage.setItem("nexum_finance_history", JSON.stringify([newHistoryItem, ...currentHistory]));
-        } catch (_) {}
-
         await loadFinancialData();
         return;
       }
 
+<<<<<<< HEAD
       // Fallback pemrosesan berkas secara langsung di sisi browser menggunakan XLSX Parser
       let clientPeriods = [];
       let clientAnalysis = null;
@@ -874,46 +1275,18 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
         clientAnalysis = evaluateClientRisk(clientPeriods, file.name, activeFinancialConfig);
       } catch (parseErr) {
         console.warn("Gagal memproses berkas Excel di sisi klien:", parseErr);
+=======
+      if (response && !response.ok) {
+        const errJson = await response.json().catch(() => ({}));
+>>>>>>> 728fe5172b52f4136809e86596d8564ab2d2440c
         throw new Error(
-          parseErr.message ||
-          "Gagal membaca berkas Excel. Pastikan lembar kerja memiliki kolom pembukuan (seperti Omzet/Pendapatan, HPP, Beban Operasional, Aset Lancar, Utang Lancar)."
+          errJson.error ||
+            errJson.message ||
+            `Gagal memproses laporan keuangan (${response.status}).`
         );
       }
 
-      setFileName(`${file.name} (${fileSizeStr})`);
-      setFinancialData(clientAnalysis);
-      setFinancialPeriods(clientPeriods);
-
-      localStorage.setItem("nexum_latest_financial", JSON.stringify(clientAnalysis));
-      localStorage.setItem("nexum_financial_periods", JSON.stringify(clientPeriods));
-
-      // Memicu sintesis analisis AI secara otomatis untuk file yang diunggah
-      generateAiFinancialDiagnosis(clientAnalysis, clientPeriods);
-
-      try {
-        const currentHistory = JSON.parse(localStorage.getItem("nexum_finance_history") || "[]");
-        const latestP = clientPeriods[clientPeriods.length - 1];
-        const newHistoryItem = {
-          id: `FIN-${Date.now().toString().slice(-5)}`,
-          period: latestP?.periodName || latestP?.periodDate || "Periode Terakhir",
-          file: file.name,
-          riskScore: clientAnalysis.riskIndex,
-          currentRatio: `${clientAnalysis.ratios?.CR?.toFixed(2) || "0.00"}x`,
-          netMargin: `${((clientAnalysis.ratios?.NPM || 0) * 100).toFixed(1)}%`,
-          status: clientAnalysis.riskLevel,
-          note: `Laporan keuangan ${clientPeriods.length} periode diproses secara dinamis dari ${file.name}.`,
-          totalRevenue: clientAnalysis.totalRevenue,
-          totalExpense: clientAnalysis.totalExpense,
-          netProfit: clientAnalysis.netProfit,
-          uploadedAt: new Date().toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }),
-        };
-        localStorage.setItem("nexum_finance_history", JSON.stringify([newHistoryItem, ...currentHistory]));
-      } catch (_) {}
-
-      setNotification({
-        type: "success",
-        message: `Berkas ${file.name} (${fileSizeStr}) berhasil diproses secara dinamis! Ditemukan ${clientPeriods.length} periode pembukuan yang disinkronkan ke Beranda & Analisis Risiko Keuangan.`,
-      });
+      throw new Error("Server backend tidak dapat dijangkau. Pastikan server backend sedang berjalan.");
     } catch (err) {
       console.error("Gagal mengunggah laporan keuangan:", err);
       setNotification({
@@ -1381,7 +1754,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
 
                     <button
                       type="button"
-                      onClick={() => generateAiFinancialDiagnosis(financialData, financialPeriods)}
+                      onClick={() => generateAiFinancialDiagnosis(financialData, financialPeriods, true)}
                       disabled={isAiLoading}
                       className="flex items-center gap-1.5 self-start sm:self-auto bg-white hover:bg-slate-50 border border-indigo-200 text-indigo-700 hover:text-indigo-900 text-xs font-semibold px-3 py-1.5 rounded-lg shadow-2xs transition-all active:scale-95 disabled:opacity-50"
                       title="Analisis ulang pembukuan menggunakan Gemini AI"

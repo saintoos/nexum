@@ -47,6 +47,10 @@ const financialService = {
 
   /**
    * Membaca dan memvalidasi berkas Excel (.xlsx) dari memory buffer
+   * Mendukung:
+   * 1. Multi-periode tabular horizontal (kolom Periode, Pendapatan, HPP, ...)
+   * 2. Format vertikal SAK EMKM: Form Praktis ("Input Sederhana UMKM")
+   * 3. Format standar SAK EMKM terpisah ("1. Laba Rugi" & "2. Posisi Keuangan (Neraca)")
    * @param {Buffer} buffer
    */
   parseExcelBuffer(buffer) {
@@ -58,89 +62,370 @@ const financialService = {
     }
 
     const workbook = xlsx.read(buffer, { type: "buffer", cellDates: true });
-    const sheetName = workbook.SheetNames[0];
-    if (!sheetName) {
-      const error = new Error("Berkas Excel tidak memiliki sheet data.");
+    if (!workbook || !workbook.SheetNames || workbook.SheetNames.length === 0) {
+      const error = new Error("Berkas Excel tidak memiliki lembar kerja (worksheet).");
       error.status = 400;
       error.code = "INVALID_SHEET";
       throw error;
     }
 
-    const worksheet = workbook.Sheets[sheetName];
-    const rawRows = xlsx.utils.sheet_to_json(worksheet, { defval: null });
-
-    if (!rawRows || rawRows.length === 0) {
-      const error = new Error("Sheet Excel tidak memuat baris data yang dapat diproses.");
-      error.status = 400;
-      error.code = "NO_DATA_ROWS";
-      throw error;
-    }
-
-    // Helper normalisasi nama kolom
     const normalizeKey = (key) =>
-      String(key)
+      String(key || "")
         .toLowerCase()
         .replace(/[^a-z0-9]/g, "");
 
-    const parsedPeriods = [];
+    const parseNumeric = (val) => {
+      if (val === null || val === undefined || val === "") return null;
+      if (typeof val === "number") return isNaN(val) ? null : val;
+      const str = String(val).trim();
+      if (/^\d+-\d+$/.test(str)) return null;
 
-    for (let i = 0; i < rawRows.length; i++) {
-      const row = rawRows[i];
-      const normalizedRow = {};
-      for (const [k, v] of Object.entries(row)) {
-        normalizedRow[normalizeKey(k)] = v;
+      let clean = str.replace(/[Rp\s.]/g, "").replace(/,/g, ".");
+      if (clean.startsWith("(") && clean.endsWith(")")) {
+        clean = "-" + clean.slice(1, -1);
+      }
+      const n = parseFloat(clean);
+      return isNaN(n) ? null : n;
+    };
+
+    const parseIndonesianDate = (str) => {
+      if (!str) return null;
+      if (str instanceof Date && !isNaN(str.getTime())) return str;
+      if (typeof str === "number") {
+        const epoch = new Date(Date.UTC(1899, 11, 30));
+        return new Date(epoch.getTime() + str * 86400000);
       }
 
-      // 1. Periode Tanggal
-      let periodVal =
-        normalizedRow.periodstart ||
-        normalizedRow.periode ||
-        normalizedRow.period ||
-        normalizedRow.bulan ||
-        normalizedRow.tanggal ||
-        normalizedRow.date;
-
-      let periodStart = null;
-      if (periodVal instanceof Date && !isNaN(periodVal.getTime())) {
-        periodStart = periodVal;
-      } else if (typeof periodVal === "string") {
-        const parsed = new Date(periodVal);
-        if (!isNaN(parsed.getTime())) periodStart = parsed;
-      } else if (typeof periodVal === "number") {
-        // Excel date serial number
-        const excelEpoch = new Date(Date.UTC(1899, 11, 30));
-        periodStart = new Date(excelEpoch.getTime() + periodVal * 86400000);
-      }
-
-      if (!periodStart) {
-        // Fallback urutan bulan
-        periodStart = new Date(2026, i, 1);
-      }
-
-      // Ekstrak 10 Kolom Angka Keuangan SAK EMKM
-      const getNum = (keys, fallback = 0) => {
-        for (const k of keys) {
-          if (normalizedRow[k] !== undefined && normalizedRow[k] !== null && normalizedRow[k] !== "") {
-            const num = parseFloat(String(normalizedRow[k]).replace(/[^0-9.-]/g, ""));
-            if (!isNaN(num)) return num;
-          }
-        }
-        return fallback;
+      const s = String(str).trim();
+      const months = {
+        januari: 0, jan: 0,
+        februari: 1, feb: 1,
+        maret: 2, mar: 2,
+        april: 3, apr: 3,
+        mei: 4,
+        juni: 5, jun: 5,
+        juli: 6, jul: 6,
+        agustus: 7, agu: 7, ags: 7,
+        september: 8, sep: 8,
+        oktober: 9, okt: 9,
+        november: 10, nov: 10,
+        desember: 11, des: 11,
       };
 
-      const revenue = getNum(["revenue", "pendapatan", "omzet", "penjualan", "sales"], 0);
-      const cogs = getNum(["cogs", "hpp", "hargapokokpenjualan", "bebanpokok", "bebanpokokpendapatan"], 0);
-      const operatingExpense = getNum(["operatingexpense", "bebanoperasional", "biayaoperasional", "opex"], 0);
-      const netIncome = getNum(["netincome", "lababersih", "laba", "netprofit", "profit"], revenue - cogs - operatingExpense);
-      const currentAssets = getNum(["currentassets", "asetlancar", "aktivalancar"], 0);
-      const inventory = getNum(["inventory", "persediaan", "stok", "stock"], 0);
-      const totalAssets = getNum(["totalassets", "totalaset", "totalaktiva"], currentAssets);
-      const currentLiabilities = getNum(["currentliabilities", "liabilitaslancar", "utanglancar", "kewajibanlancar"], 0);
-      const totalLiabilities = getNum(["totalliabilities", "totalliabilitas", "totalutang", "totalkewajiban"], currentLiabilities);
-      const equity = getNum(["equity", "ekuitas", "modal"], totalAssets - totalLiabilities);
+      const regex = /(?:periode\s+berakhir\s*:?|per\s*:?|tanggal\s*:?|periode\s*:?)?\s*(\d{1,2})?\s*([a-zA-Z]+)\s*(\d{4})/i;
+      const m = s.match(regex);
+      if (m) {
+        const day = m[1] ? parseInt(m[1], 10) : 1;
+        const mKey = m[2].toLowerCase();
+        const year = parseInt(m[3], 10);
+        if (months[mKey] !== undefined) {
+          return new Date(Date.UTC(year, months[mKey], day));
+        }
+      }
 
-      parsedPeriods.push({
-        periodStart: periodStart.toISOString().slice(0, 10),
+      const isoParsed = new Date(s);
+      if (!isNaN(isoParsed.getTime())) return isoParsed;
+      return null;
+    };
+
+    const sheetsData = [];
+    let globalDetectedDate = null;
+
+    for (const name of workbook.SheetNames) {
+      const ws = workbook.Sheets[name];
+      if (!ws) continue;
+      const grid = xlsx.utils.sheet_to_json(ws, { header: 1, defval: null });
+      sheetsData.push({ sheetName: name, grid });
+
+      if (!globalDetectedDate) {
+        for (let r = 0; r < Math.min(6, grid.length); r++) {
+          const rowStr = (grid[r] || []).map((c) => String(c || "")).join(" ");
+          const dt = parseIndonesianDate(rowStr);
+          if (dt) {
+            globalDetectedDate = dt;
+            break;
+          }
+        }
+      }
+    }
+
+    // =========================================================================
+    // METODE 1: Deteksi Format Horizontal Tabular (Tiap baris = 1 Periode)
+    // =========================================================================
+    for (const { grid } of sheetsData) {
+      for (let r = 0; r < Math.min(10, grid.length); r++) {
+        const rowClean = (grid[r] || []).map((c) => normalizeKey(c));
+        const hasPeriode = rowClean.some((c) => c.includes("periode") || c.includes("bulan") || c.includes("tanggal") || c.includes("date"));
+        const hasRevenue = rowClean.some((c) => c.includes("pendapatan") || c.includes("revenue") || c.includes("omzet") || c.includes("penjualan"));
+        const hasExpenses = rowClean.some((c) => c.includes("hpp") || c.includes("cogs") || c.includes("beban"));
+
+        if (hasPeriode && (hasRevenue || hasExpenses)) {
+          const headerRow = grid[r];
+          const dataRows = grid.slice(r + 1);
+          const periods = [];
+
+          for (let dr = 0; dr < dataRows.length; dr++) {
+            const dRow = dataRows[dr];
+            if (!dRow || dRow.length === 0) continue;
+
+            const obj = {};
+            headerRow.forEach((h, idx) => {
+              if (h) {
+                const k = normalizeKey(h);
+                obj[k] = dRow[idx];
+              }
+            });
+
+            const pVal = obj.periode || obj.period || obj.bulan || obj.tanggal || obj.date;
+            let pStart = parseIndonesianDate(pVal);
+            if (!pStart && dRow.every((v) => v === null || v === "")) continue;
+            if (!pStart) pStart = new Date(2026, dr, 1);
+
+            const getNum = (keys, fallback = 0) => {
+              for (const k of keys) {
+                if (obj[k] !== undefined && obj[k] !== null && obj[k] !== "") {
+                  const n = parseNumeric(obj[k]);
+                  if (n !== null) return n;
+                }
+              }
+              return fallback;
+            };
+
+            const revenue = getNum(["revenue", "pendapatan", "omzet", "omset", "penjualan", "sales"], 0);
+            const cogs = getNum(["cogs", "hpp", "hargapokokpenjualan", "bebanpokok", "hargapokok"], 0);
+            const opex = getNum(["operatingexpense", "bebanoperasional", "biayaoperasional", "opex"], 0);
+            const net = getNum(["netincome", "lababersih", "laba", "netprofit", "profit"], revenue - cogs - opex);
+            const curAss = getNum(["currentassets", "asetlancar", "aktivalancar", "kas"], 0);
+            const inv = getNum(["inventory", "persediaan", "stok", "stock"], 0);
+            const totAss = getNum(["totalassets", "totalaset", "totalaktiva"], curAss);
+            const curLiab = getNum(["currentliabilities", "liabilitaslancar", "utanglancar", "kewajibanlancar"], 0);
+            const totLiab = getNum(["totalliabilities", "totalliabilitas", "totalutang"], curLiab);
+            const eq = getNum(["equity", "ekuitas", "modal"], totAss - totLiab);
+
+            if (revenue !== 0 || cogs !== 0 || opex !== 0 || curAss !== 0 || totAss !== 0 || net !== 0) {
+              periods.push({
+                periodStart: pStart.toISOString().slice(0, 10),
+                revenue,
+                cogs,
+                operatingExpense: opex,
+                netIncome: net,
+                currentAssets: curAss,
+                inventory: inv,
+                totalAssets: totAss,
+                currentLiabilities: curLiab,
+                totalLiabilities: totLiab,
+                equity: eq,
+              });
+            }
+          }
+
+          if (periods.length > 0) {
+            periods.sort((a, b) => new Date(a.periodStart).getTime() - new Date(b.periodStart).getTime());
+            return periods;
+          }
+        }
+      }
+    }
+
+    // =========================================================================
+    // METODE 2: Ekstraksi Laporan Keuangan SAK EMKM Vertikal
+    // =========================================================================
+    const extractAccountPairs = (grid) => {
+      const pairs = [];
+      for (let r = 0; r < grid.length; r++) {
+        const row = grid[r] || [];
+        for (let c = 0; c < row.length; c++) {
+          const cell = row[c];
+          if (cell === null || cell === undefined || cell === "") continue;
+
+          if (typeof cell === "string") {
+            const trimmed = cell.trim();
+            if (trimmed.length >= 2 && !/^\d+-\d+$/.test(trimmed)) {
+              for (let nextC = c + 1; nextC < row.length; nextC++) {
+                const nextVal = row[nextC];
+                if (nextVal === null || nextVal === undefined || nextVal === "") continue;
+
+                if (typeof nextVal === "string") {
+                  const cleanNext = nextVal.trim();
+                  if (/^\d+-\d+$/.test(cleanNext)) continue;
+                  if (/^(laba\s*rugi|neraca.*)$/i.test(cleanNext)) continue;
+                  if (cleanNext.length > 20) break;
+                }
+
+                const num = parseNumeric(nextVal);
+                if (num !== null) {
+                  pairs.push({
+                    label: trimmed,
+                    clean: normalizeKey(trimmed),
+                    val: num,
+                  });
+                  c = nextC;
+                  break;
+                }
+              }
+            }
+          }
+        }
+      }
+      return pairs;
+    };
+
+    const simpleInputSheet = sheetsData.find((s) => {
+      const k = normalizeKey(s.sheetName);
+      return k.includes("inputsederhana") || k.includes("templatepraktis") || k.includes("sederhana");
+    }) || (sheetsData.length === 1 ? sheetsData[0] : null);
+
+    const labaRugiSheet = sheetsData.find((s) => {
+      const k = normalizeKey(s.sheetName);
+      return (k.includes("labarugi") || k.includes("incomestatement")) && !k.includes("inputsederhana");
+    });
+
+    const neracaSheet = sheetsData.find((s) => {
+      const k = normalizeKey(s.sheetName);
+      return (k.includes("neraca") || k.includes("posisikeuangan") || k.includes("balancesheet")) && !k.includes("inputsederhana");
+    });
+
+    let targetItems = [];
+    if (simpleInputSheet) {
+      targetItems = extractAccountPairs(simpleInputSheet.grid);
+    } else {
+      if (labaRugiSheet) targetItems.push(...extractAccountPairs(labaRugiSheet.grid));
+      if (neracaSheet) targetItems.push(...extractAccountPairs(neracaSheet.grid));
+    }
+
+    if (targetItems.length === 0) {
+      for (const s of sheetsData) {
+        targetItems.push(...extractAccountPairs(s.grid));
+      }
+    }
+
+    if (targetItems.length === 0) {
+      const error = new Error("Sheet Excel tidak memuat data laporan keuangan yang dapat diproses.");
+      error.status = 400;
+      error.code = "NO_FINANCIAL_DATA";
+      throw error;
+    }
+
+    const findVal = (keywords, fallback = 0) => {
+      for (const kw of keywords) {
+        const cleanKw = normalizeKey(kw);
+        const found = targetItems.find((item) => item.clean === cleanKw);
+        if (found) return found.val;
+      }
+      for (const kw of keywords) {
+        const cleanKw = normalizeKey(kw);
+        const found = targetItems.find((item) => {
+          if (cleanKw === "hpp" && item.clean.includes("totalpengeluaran")) return false;
+          return item.clean.includes(cleanKw);
+        });
+        if (found) return found.val;
+      }
+      return fallback;
+    };
+
+    const sumVal = (keywords) => {
+      let sum = 0;
+      for (const item of targetItems) {
+        for (const kw of keywords) {
+          const cleanKw = normalizeKey(kw);
+          if (item.clean === cleanKw || item.clean.includes(cleanKw)) {
+            sum += item.val;
+            break;
+          }
+        }
+      }
+      return sum;
+    };
+
+    // 1. Pendapatan (Omzet)
+    const revenue = findVal([
+      "totalpendapatanomzet", "totalpendapatanpenjualan", "jumlahpendapatanusaha",
+      "pendapatanpenjualanretail", "pendapatanpenjualan", "pendapatanusaha", "totalpendapatan", "omzet", "penjualan"
+    ], 0);
+
+    // 2. HPP
+    const cogs = findVal([
+      "hargapokokpenjualanhpp", "bebanpokokpenjualanhpp", "hargapokokpenjualan",
+      "bebanpokokpenjualan", "bebanpokok", "hpp", "cogs"
+    ], 0);
+
+    // 3. Beban Operasional
+    let operatingExpense = findVal([
+      "jumlahbebanoperasional", "totalbebanoperasional"
+    ], 0);
+
+    if (operatingExpense === 0) {
+      const opexSum = sumVal([
+        "bebangajikaryawan", "bebangaji", "bebansewarukotempat", "bebansewa",
+        "bebanlistrikairinternet", "bebanlistrik", "bebanoperasionallainnya",
+        "bebanperlengkapantokoplastik", "bebanpemeliharaan", "bebanpenyusutan"
+      ]);
+      if (opexSum > 0) {
+        operatingExpense = opexSum;
+      } else {
+        const totalPengeluaran = findVal(["totalpengeluaranhppsemuabeban", "totalpengeluaran"], 0);
+        if (totalPengeluaran > 0 && cogs > 0) {
+          operatingExpense = totalPengeluaran - cogs;
+        }
+      }
+    }
+
+    // 4. Laba Bersih
+    const netIncome = findVal([
+      "labarugibersihbulanini", "labarugibersihusahanetprofit", "labarugibersihusaha",
+      "labarugibersih", "lababersih"
+    ], revenue - cogs - operatingExpense);
+
+    // 5. Aset Lancar
+    let currentAssets = findVal([
+      "totalasetlancar", "jumlahasetlancar", "asetlancar"
+    ], 0);
+    if (currentAssets === 0) {
+      currentAssets = sumVal(["kassaldobank", "kas", "saldobank", "piutangpelanggan", "piutang", "persediaanbarangdagang"]);
+    }
+
+    // 6. Persediaan
+    const inventory = findVal([
+      "persediaanbarangdagang", "persediaanbarangdagangan", "persediaanakhir", "persediaan", "stok"
+    ], 0);
+
+    // 7. Total Aset
+    let totalAssets = findVal([
+      "totalkeseluruhanaset", "totalaset", "totalaktiva"
+    ], 0);
+    if (totalAssets === 0) {
+      const asetTetap = findVal(["asettetapperalatanrak", "peralatantokoraketalase", "asettetap"], 0);
+      totalAssets = currentAssets + asetTetap;
+    }
+
+    // 8. Liabilitas Lancar (Utang Jangka Pendek)
+    let currentLiabilities = findVal([
+      "totalliabilitaslancarutangjangkapendek", "jumlahliabilitasjangkapendek", "liabilitasjangkapendek",
+      "totalliabilitaslancar", "utanglancar"
+    ], 0);
+    if (currentLiabilities === 0) {
+      currentLiabilities = sumVal(["utangusahasupplier", "bebanharusdibayar", "utangusaha", "bebanmasihharusdibayar"]);
+    }
+
+    // 9. Total Liabilitas (Utang)
+    let totalLiabilities = findVal([
+      "totalkeseluruhanutangliabilitas", "totalliabilitasutang", "totalliabilitas", "totalutang"
+    ], 0);
+    if (totalLiabilities === 0) {
+      const utangJangkaPanjang = findVal(["utangbankkursisapokok", "utangbankkurmodalkerja", "utangbank"], 0);
+      totalLiabilities = currentLiabilities + utangJangkaPanjang;
+    }
+
+    // 10. Ekuitas (Modal)
+    const equity = findVal([
+      "jumlahekuitas", "modalawalpemilik", "modaldisetorpemilik", "ekuitas"
+    ], totalAssets - totalLiabilities);
+
+    const finalDate = globalDetectedDate || new Date(2026, 8, 30);
+
+    return [
+      {
+        periodStart: finalDate.toISOString().slice(0, 10),
         revenue,
         cogs,
         operatingExpense,
@@ -151,13 +436,8 @@ const financialService = {
         currentLiabilities,
         totalLiabilities,
         equity,
-      });
-    }
-
-    // Urutkan kronologis berdasarkan periodStart
-    parsedPeriods.sort((a, b) => new Date(a.periodStart).getTime() - new Date(b.periodStart).getTime());
-
-    return parsedPeriods;
+      },
+    ];
   },
 
   /**
@@ -402,7 +682,21 @@ const financialService = {
     });
 
     // 8. Simpan Periode Keuangan (Upsert Transaksional)
-    const formattedPeriods = periods.map((p) => ({
+    // Bersihkan baris sampah/dummy yang bernilai 0 terlebih dahulu
+    try {
+      await financialPeriodRepository.deleteZeroPeriodsByUserId(userId);
+    } catch (_) {}
+
+    const validPeriods = periods.filter((p) => {
+      const rev = Number(p.revenue) || 0;
+      const cogsVal = Number(p.cogs) || 0;
+      const opexVal = Number(p.operatingExpense) || 0;
+      const netVal = Number(p.netIncome) || 0;
+      const assVal = Number(p.totalAssets) || 0;
+      return rev !== 0 || cogsVal !== 0 || opexVal !== 0 || netVal !== 0 || assVal !== 0;
+    });
+
+    const formattedPeriods = (validPeriods.length > 0 ? validPeriods : periods).map((p) => ({
       userId,
       businessProfileId: profile.id,
       periodStart: new Date(p.periodStart),

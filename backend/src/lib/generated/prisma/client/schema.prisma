@@ -47,6 +47,13 @@ enum ChatRole {
   @@map("chat_role")
 }
 
+enum RequestType {
+  CHAT
+  SYSTEM
+
+  @@map("request_type")
+}
+
 enum LogLevel {
   INFO
   WARN
@@ -235,12 +242,13 @@ model AiUsage {
 }
 
 model ChatMessage {
-  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId      String   @map("user_id") @db.Uuid
+  id          String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String      @map("user_id") @db.Uuid
   role        ChatRole
-  content     String   @db.Text
-  contextUsed Boolean  @default(false) @map("context_used")
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  content     String      @db.Text
+  requestType RequestType @default(CHAT) @map("request_type")
+  contextUsed Boolean     @default(false) @map("context_used")
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
 

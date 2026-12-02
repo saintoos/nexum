@@ -322,6 +322,7 @@ describe("Repository Layer Integration Tests (NEXUM Backend)", () => {
       await chatMessageRepository.create({
         userId: testUser.id,
         role: "USER",
+        requestType: "CHAT",
         content: "Bagaimana prospek cabang Simpang Lima?",
         contextUsed: true,
       });
@@ -329,14 +330,31 @@ describe("Repository Layer Integration Tests (NEXUM Backend)", () => {
       await chatMessageRepository.create({
         userId: testUser.id,
         role: "ASSISTANT",
+        requestType: "CHAT",
         content: "Berdasarkan evaluasi SAW, cabang tersebut memiliki skor 78.5 (Layak).",
         contextUsed: true,
       });
 
+      // Hanya pesan CHAT yang dikembalikan oleh default
       const messages = await chatMessageRepository.findByUserId(testUser.id);
       assert.equal(messages.length, 2);
       assert.equal(messages[0].role, "USER");
+      assert.equal(messages[0].requestType, "CHAT");
       assert.equal(messages[1].role, "ASSISTANT");
+      assert.equal(messages[1].requestType, "CHAT");
+
+      // Pesan SYSTEM tidak muncul di filter default
+      await chatMessageRepository.create({
+        userId: testUser.id,
+        role: "USER",
+        requestType: "SYSTEM",
+        content: "Analisis otomatis dashboard",
+        contextUsed: false,
+      });
+      const chatOnly = await chatMessageRepository.findByUserId(testUser.id, { requestType: "CHAT" });
+      assert.equal(chatOnly.length, 2);
+      const systemOnly = await chatMessageRepository.findByUserId(testUser.id, { requestType: "SYSTEM" });
+      assert.equal(systemOnly.length, 1);
     });
 
     it("harus dapat mencatat dan menghitung agregasi token AI (aiUsage)", async () => {

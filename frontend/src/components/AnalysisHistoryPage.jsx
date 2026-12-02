@@ -46,43 +46,121 @@ export default function AnalysisHistoryPage({ onLogout, onNavigate }) {
     if (id === "profil" && onNavigate) onNavigate("profile");
   };
 
-  // Data Riwayat Lokasi SAW (Dimulai kosong, terisi otomatis saat pengguna menyimpan hasil analisis lokasi)
-  const [locationHistory, setLocationHistory] = useState(() => {
-    try {
-      const saved = localStorage.getItem("nexum_location_history");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (_) {}
-    return [];
-  });
+  // Data Riwayat Lokasi & Keuangan (Murni dari Backend per Akun)
+  const [locationHistory, setLocationHistory] = useState([]);
+  const [financeHistory, setFinanceHistory] = useState([]);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(true);
 
-  // Data Riwayat Analisis Keuangan (Dimulai kosong, terisi otomatis saat pengguna mengunggah berkas keuangan)
-  const [financeHistory, setFinanceHistory] = useState(() => {
-    try {
-      const saved = localStorage.getItem("nexum_finance_history");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (_) {}
-    return [];
-  });
+  const getAuthHeaders = () => {
+    const token =
+      localStorage.getItem("token") ||
+      sessionStorage.getItem("token") ||
+      localStorage.getItem("nexum_token") ||
+      "";
+    const headers = { "Content-Type": "application/json" };
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    return headers;
+  };
 
-  // Sinkronisasi data jika ada posting baru di tab/jendela lain
-  useEffect(() => {
-    const handleStorageChange = () => {
+  const fetchHistoriesFromBackend = async () => {
+    setIsLoadingHistory(true);
+    const headers = getAuthHeaders();
+
+    try {
+      // 1. Ambil Riwayat Lokasi dari Backend
+      let locRes;
       try {
-        const loc = JSON.parse(localStorage.getItem("nexum_location_history") || "[]");
-        const fin = JSON.parse(localStorage.getItem("nexum_finance_history") || "[]");
-        setLocationHistory(Array.isArray(loc) ? loc : []);
-        setFinanceHistory(Array.isArray(fin) ? fin : []);
-      } catch (_) {}
-    };
+        locRes = await fetch("/api/location/history?limit=50", { headers });
+      } catch (_) {
+        locRes = await fetch("http://localhost:5000/api/location/history?limit=50", { headers });
+      }
+      if (locRes && locRes.ok) {
+        const locJson = await locRes.json();
+        const records = locJson.data || [];
+        setLocationHistory(
+          records.map((r) => ({
+            id: r.id,
+            code: r.code,
+            date: new Date(r.createdAt).toLocaleDateString("id-ID", {
+              day: "2-digit",
+              month: "short",
+              year: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+            name: r.locationName,
+            category: `Kec. ${r.district || "-"}`,
+            coordinates:
+              r.latitude && r.longitude ? `${r.latitude}, ${r.longitude}` : "-",
+            score: Number(r.score || 0),
+            status: r.category,
+            factors: `Sewa Rp ${Number(r.rentCost || 0).toLocaleString("id-ID")} | ${
+              r.competitorCount || 0
+            } Kompetitor | Terkuat: ${r.strongestFactor || "-"}`,
+          }))
+        );
+      } else {
+        setLocationHistory([]);
+      }
 
-    window.addEventListener("storage", handleStorageChange);
-    return () => window.removeEventListener("storage", handleStorageChange);
+      // 2. Ambil Riwayat Keuangan dari Backend
+      let finRes;
+      try {
+        finRes = await fetch("/api/financial/history?limit=50", { headers });
+      } catch (_) {
+        finRes = await fetch("http://localhost:5000/api/financial/history?limit=50", { headers });
+      }
+      if (finRes && finRes.ok) {
+        const finJson = await finRes.json();
+        const records = finJson.data || [];
+        setFinanceHistory(
+          records.map((r) => {
+            const startStr = r.periodStart
+              ? new Date(r.periodStart).toLocaleDateString("id-ID", {
+                  month: "short",
+                  year: "numeric",
+                })
+              : "";
+            const endStr = r.periodEnd
+              ? new Date(r.periodEnd).toLocaleDateString("id-ID", {
+                  month: "short",
+                  year: "numeric",
+                })
+              : "";
+            const npmVal = Number(r.ratios?.netProfitMargin ?? 0);
+            const crVal = Number(r.ratios?.currentRatio ?? 0);
+            return {
+              id: r.id,
+              code: r.code,
+              period:
+                startStr && endStr
+                  ? `${startStr} - ${endStr} (${r.periodsAnalyzed || 1} Periode)`
+                  : `${r.periodsAnalyzed || 1} Periode`,
+              file: r.fileName || r.code,
+              riskScore: Number(r.riskIndex || 0).toFixed(1),
+              currentRatio: `${crVal.toFixed(2)}x`,
+              netMargin: `${npmVal >= 0 ? "+" : ""}${npmVal.toFixed(1)}%`,
+              status: r.riskLevel || "SEHAT",
+              note:
+                (Array.isArray(r.warnings) && r.warnings[0]) ||
+                "Laporan keuangan tervalidasi SAK EMKM.",
+            };
+          })
+        );
+      } else {
+        setFinanceHistory([]);
+      }
+    } catch (err) {
+      console.warn("Gagal mengambil riwayat analisis dari backend:", err);
+      setLocationHistory([]);
+      setFinanceHistory([]);
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchHistoriesFromBackend();
   }, []);
 
   const handleTabChange = (tab) => {
@@ -110,8 +188,20 @@ export default function AnalysisHistoryPage({ onLogout, onNavigate }) {
     }
   };
 
+  const deleteFromBackend = async (ids, tab) => {
+    const headers = getAuthHeaders();
+    const base = tab === "lokasi" ? "/api/location" : "/api/financial/analysis";
+    await Promise.all(
+      ids.map((id) =>
+        fetch(`${base}/${id}`, { method: "DELETE", headers }).catch(() =>
+          fetch(`http://localhost:5000${base}/${id}`, { method: "DELETE", headers }).catch(() => null)
+        )
+      )
+    );
+  };
+
   // Hapus riwayat yang dicentang (select)
-  const handleDeleteSelected = () => {
+  const handleDeleteSelected = async () => {
     if (selectedIds.length === 0) return;
     const count = selectedIds.length;
     if (
@@ -119,19 +209,18 @@ export default function AnalysisHistoryPage({ onLogout, onNavigate }) {
         `Apakah Anda yakin ingin menghapus ${count} riwayat analisis yang dipilih?`
       )
     ) {
+      await deleteFromBackend(selectedIds, activeTab);
       if (activeTab === "lokasi") {
         const updated = locationHistory.filter(
           (item) => !selectedIds.includes(item.id)
         );
         setLocationHistory(updated);
-        localStorage.setItem("nexum_location_history", JSON.stringify(updated));
         if (updated.length === 0) setIsDeleteMode(false);
       } else {
         const updated = financeHistory.filter(
           (item) => !selectedIds.includes(item.id)
         );
         setFinanceHistory(updated);
-        localStorage.setItem("nexum_finance_history", JSON.stringify(updated));
         if (updated.length === 0) setIsDeleteMode(false);
       }
       setSelectedIds([]);
@@ -139,21 +228,21 @@ export default function AnalysisHistoryPage({ onLogout, onNavigate }) {
   };
 
   // Hapus SEMUA riwayat pada tab aktif
-  const handleDeleteAll = () => {
+  const handleDeleteAll = async () => {
     if (currentList.length === 0) return;
     const tabLabel =
       activeTab === "lokasi" ? "Kelayakan Lokasi (SAW)" : "Analisis Keuangan";
     if (
       window.confirm(
-        `PERINGATAN: Apakah Anda yakin ingin menghapus SEMUA (${currentList.length}) riwayat pada ${tabLabel}? Tindakan ini akan mengosongkan seluruh riwayat dan tidak dapat dibatalkan.`
+        `PERINGATAN: Apakah Anda yakin ingin menghapus SEMUA (${currentList.length}) riwayat pada ${tabLabel}? Tindakan ini akan mengosongkan seluruh riwayat di database dan tidak dapat dibatalkan.`
       )
     ) {
+      const allIds = currentList.map((item) => item.id);
+      await deleteFromBackend(allIds, activeTab);
       if (activeTab === "lokasi") {
         setLocationHistory([]);
-        localStorage.setItem("nexum_location_history", JSON.stringify([]));
       } else {
         setFinanceHistory([]);
-        localStorage.setItem("nexum_finance_history", JSON.stringify([]));
       }
       setSelectedIds([]);
       setIsDeleteMode(false);

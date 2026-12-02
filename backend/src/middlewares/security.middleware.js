@@ -99,9 +99,11 @@ function validate(schema, source = "body") {
  * Rate Limiter Umum untuk seluruh API (Mencegah DDoS & Spamming)
  * Maksimal 100 permintaan per 15 menit per IP
  */
+const isProd = process.env.NODE_ENV === "production";
+
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 100,
+  max: isProd ? 100 : 2000,
   standardHeaders: "draft-7",
   legacyHeaders: false,
   message: {
@@ -146,7 +148,7 @@ const analysisLimiter = rateLimit({
  */
 const uploadLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 15,
+  max: isProd ? 15 : 200,
   standardHeaders: "draft-7",
   legacyHeaders: false,
   message: {

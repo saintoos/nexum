@@ -20,22 +20,37 @@ function AppContent() {
   const [adminEmail, setAdminEmail] = useState("daffarazan616@students.unnes.ac.id");
   const [adminPassword, setAdminPassword] = useState("Orbit!Kopi72#Langit9Biru");
 
-  // Bersihkan riwayat chat AI saat logout atau login ulang sesuai permintaan
-  const handleClearChatSession = () => {
+  // Bersihkan seluruh cache analitik & session dari browser agar tidak terbawa antar sesi
+  const clearCachedAnalysisData = () => {
     try {
-      localStorage.removeItem("nexum_ai_chat_history");
-      sessionStorage.removeItem("nexum_ai_chat_history");
-      fetch("/api/ai/history", { method: "DELETE" }).catch(() => {});
+      const cacheKeys = [
+        "nexum_ai_chat_history",
+        "nexum_latest_financial",
+        "nexum_financial_periods",
+        "nexum_finance_history",
+        "nexum_location_history",
+        "nexum_rag_enabled",
+      ];
+      cacheKeys.forEach((key) => {
+        localStorage.removeItem(key);
+        sessionStorage.removeItem(key);
+      });
     } catch (_) {}
   };
 
   const handleLogout = () => {
-    handleClearChatSession();
+    clearCachedAnalysisData();
+    try {
+      ["token", "nexum_token", "user"].forEach((key) => {
+        localStorage.removeItem(key);
+        sessionStorage.removeItem(key);
+      });
+    } catch (_) {}
     navigate("/login");
   };
 
   const handleLoginSuccess = () => {
-    handleClearChatSession();
+    clearCachedAnalysisData();
     navigate("/dashboard");
   };
 
@@ -70,7 +85,7 @@ function AppContent() {
               onLoginSuccess={handleLoginSuccess}
               onNavigateToLanding={() => navigate("/")}
               onAdminLogin={() => {
-                handleClearChatSession();
+                clearCachedAnalysisData();
                 navigate("/admin");
               }}
               adminEmail={adminEmail}

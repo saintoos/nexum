@@ -88,11 +88,13 @@ const aiService = {
    */
   async getChatHistory(userId, options = {}) {
     const limit = Math.max(1, Math.min(100, parseInt(options.limit, 10) || 50));
+    const requestType = options.requestType || "CHAT";
     const messages =
       (await chatMessageRepository
         .findByUserId(userId, {
           limit,
           orderBy: "asc",
+          requestType,
         })
         .catch(() => [])) || [];
 
@@ -114,9 +116,11 @@ const aiService = {
   /**
    * Menghapus seluruh riwayat percakapan konsultasi milik user
    * @param {string} userId
+   * @param {Object} [options]
    */
-  async deleteChatHistory(userId) {
-    await chatMessageRepository.deleteByUserId(userId).catch(() => null);
+  async deleteChatHistory(userId, options = {}) {
+    const requestType = options.requestType || "CHAT";
+    await chatMessageRepository.deleteByUserId(userId, { requestType }).catch(() => null);
     return {
       message: "Riwayat percakapan konsultasi berhasil dibersihkan.",
     };
@@ -268,18 +272,22 @@ const aiService = {
       note = "Pengguna tidak mengizinkan akses konteks data usaha.";
     }
 
+    const requestType = options.requestType === "SYSTEM" ? "SYSTEM" : "CHAT";
+
     // 3. Simpan Pesan Pengguna ke Database
     await chatMessageRepository.create({
       userId,
       role: "USER",
+      requestType,
       content: message,
       contextUsed,
     }).catch(() => null);
 
-    // 4. Ambil riwayat chat terbaru untuk context sliding window (6 pesan terakhir)
+    // 4. Ambil riwayat chat terbaru untuk context sliding window (6 pesan terakhir bertipe CHAT)
     const recentMessages = (await chatMessageRepository.findByUserId(userId, {
       limit: 6,
       orderBy: "asc",
+      requestType: "CHAT",
     }).catch(() => [])) || [];
 
     // 5. Susun Instruksi Sistem Lengkap (Guardrail + Grounding Data)
@@ -356,12 +364,19 @@ PANDUAN KHUSUS ANALISIS BISNIS:
       }
 
       // 7. Simpan Balasan Asisten AI ke Database
-      await chatMessageRepository.create({
-        userId,
-        role: "ASSISTANT",
-        content: fullAnswer,
-        contextUsed,
-      }).catch(() => null);
+      if (fullAnswer && fullAnswer.trim().length > 0) {
+        try {
+          await chatMessageRepository.create({
+            userId,
+            role: "ASSISTANT",
+            requestType,
+            content: fullAnswer.trim(),
+            contextUsed,
+          });
+        } catch (err) {
+          console.error("Gagal menyimpan balasan asisten AI ke database:", err);
+        }
+      }
 
       // 8. Catat Penggunaan Token di AiUsage
       await aiUsageRepository.create({
@@ -410,34 +425,36 @@ PANDUAN KHUSUS ANALISIS BISNIS:
    * Panggilan streaming langsung ke Google Gemini API menggunakan SDK atau REST Fetch
    */
   async callGeminiApiStream(systemInstruction, history, currentMessage, onChunk) {
-    let GoogleGenAI;
-    try {
-      const genai = require("@google/genai");
-      GoogleGenAI = genai.GoogleGenAI;
-    } catch (e) {
-      GoogleGenAI = null;
-    }
+    const timeoutMs = Math.min(aiConfig.timeoutMs || 15000, 10000); // Batas maksimal 10 detik sebelum failover ke Groq
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(`Gemini stream timeout setelah ${timeoutMs}ms`)), timeoutMs)
+    );
 
-    if (GoogleGenAI && aiConfig.apiKey) {
-      const ai = new GoogleGenAI({ apiKey: aiConfig.apiKey });
-      const contents = [];
-
-      // Format riwayat chat
-      for (const msg of history) {
-        if (msg.role === "USER") {
-          contents.push({ role: "user", parts: [{ text: msg.content }] });
-        } else if (msg.role === "ASSISTANT") {
-          contents.push({ role: "model", parts: [{ text: msg.content }] });
-        }
+    const callPromise = (async () => {
+      let GoogleGenAI;
+      try {
+        const genai = require("@google/genai");
+        GoogleGenAI = genai.GoogleGenAI;
+      } catch (e) {
+        GoogleGenAI = null;
       }
 
-      // Tambahkan pesan saat ini
-      contents.push({ role: "user", parts: [{ text: currentMessage }] });
+      if (GoogleGenAI && aiConfig.apiKey) {
+        const ai = new GoogleGenAI({ apiKey: aiConfig.apiKey });
+        const contents = [];
 
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), aiConfig.timeoutMs);
+        // Format riwayat chat
+        for (const msg of history) {
+          if (msg.role === "USER") {
+            contents.push({ role: "user", parts: [{ text: msg.content }] });
+          } else if (msg.role === "ASSISTANT") {
+            contents.push({ role: "model", parts: [{ text: msg.content }] });
+          }
+        }
 
-      try {
+        // Tambahkan pesan saat ini
+        contents.push({ role: "user", parts: [{ text: currentMessage }] });
+
         const responseStream = await ai.models.generateContentStream({
           model: aiConfig.model,
           contents,
@@ -449,29 +466,29 @@ PANDUAN KHUSUS ANALISIS BISNIS:
           },
         });
 
-        clearTimeout(timeoutId);
-
         let fullText = "";
         for await (const chunk of responseStream) {
-          const chunkText = chunk.text || "";
+          const chunkText = typeof chunk.text === "function" ? chunk.text() : (chunk.text || "");
           fullText += chunkText;
           if (typeof onChunk === "function" && chunkText) {
             onChunk(chunkText);
           }
         }
 
-        return {
-          fullText: fullText.trim(),
-          inputTokens: 50,
-          outputTokens: Math.ceil(fullText.length / 4),
-        };
-      } finally {
-        clearTimeout(timeoutId);
+        if (fullText.trim().length > 0) {
+          return {
+            fullText: fullText.trim(),
+            inputTokens: 50,
+            outputTokens: Math.ceil(fullText.length / 4),
+          };
+        }
       }
-    }
 
-    // Fallback native HTTP fetch jika SDK belum selesai compile/load
-    return this.callGeminiRestStream(systemInstruction, history, currentMessage, onChunk);
+      // Fallback native HTTP fetch jika SDK belum selesai compile/load
+      return this.callGeminiRestStream(systemInstruction, history, currentMessage, onChunk);
+    })();
+
+    return Promise.race([callPromise, timeoutPromise]);
   },
 
   /**
@@ -661,9 +678,63 @@ PANDUAN KHUSUS ANALISIS BISNIS:
       }
       return null;
     } catch (_) {
-      // Upaya perbaikan ringan untuk trailing commas atau karakter anomali
+      // Upaya pemulihan JSON jika terdapat unescaped quotes (misal "soft-opening"),
+      // literal newline di dalam string, atau trailing comma
       try {
-        const cleaned = jsonString.replace(/,\s*([\]}])/g, "$1");
+        let repaired = "";
+        let inString = false;
+        let escaped = false;
+
+        for (let i = 0; i < jsonString.length; i++) {
+          const ch = jsonString[i];
+
+          if (escaped) {
+            repaired += ch;
+            escaped = false;
+            continue;
+          }
+
+          if (ch === "\\") {
+            repaired += ch;
+            escaped = true;
+            continue;
+          }
+
+          if (ch === '"') {
+            if (!inString) {
+              inString = true;
+              repaired += ch;
+            } else {
+              // Lihat karakter non-whitespace berikutnya
+              let j = i + 1;
+              while (j < jsonString.length && /\s/.test(jsonString[j])) j++;
+              const nextCh = jsonString[j];
+              if (
+                nextCh === "," ||
+                nextCh === "}" ||
+                nextCh === "]" ||
+                nextCh === ":" ||
+                j >= jsonString.length
+              ) {
+                inString = false;
+                repaired += ch;
+              } else {
+                // Kutip ganda di dalam isi teks string -> ganti menjadi kutip tunggal agar JSON valid
+                repaired += "'";
+              }
+            }
+            continue;
+          }
+
+          if (inString && (ch === "\n" || ch === "\r")) {
+            if (ch === "\n") repaired += "\\n";
+            continue;
+          }
+
+          repaired += ch;
+        }
+
+        const cleaned = repaired.replace(/,\s*([\]}])/g, "$1");
         const parsed = JSON.parse(cleaned);
         if (parsed.intro || parsed.priorities || parsed.actionPlan) {
           return parsed;

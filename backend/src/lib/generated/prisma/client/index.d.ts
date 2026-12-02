@@ -109,6 +109,14 @@ export const ChatRole: {
 export type ChatRole = (typeof ChatRole)[keyof typeof ChatRole]
 
 
+export const RequestType: {
+  CHAT: 'CHAT',
+  SYSTEM: 'SYSTEM'
+};
+
+export type RequestType = (typeof RequestType)[keyof typeof RequestType]
+
+
 export const LogLevel: {
   INFO: 'INFO',
   WARN: 'WARN',
@@ -139,6 +147,10 @@ export const RiskLevel: typeof $Enums.RiskLevel
 export type ChatRole = $Enums.ChatRole
 
 export const ChatRole: typeof $Enums.ChatRole
+
+export type RequestType = $Enums.RequestType
+
+export const RequestType: typeof $Enums.RequestType
 
 export type LogLevel = $Enums.LogLevel
 
@@ -11933,6 +11945,7 @@ export namespace Prisma {
     userId: string | null
     role: $Enums.ChatRole | null
     content: string | null
+    requestType: $Enums.RequestType | null
     contextUsed: boolean | null
     createdAt: Date | null
   }
@@ -11942,6 +11955,7 @@ export namespace Prisma {
     userId: string | null
     role: $Enums.ChatRole | null
     content: string | null
+    requestType: $Enums.RequestType | null
     contextUsed: boolean | null
     createdAt: Date | null
   }
@@ -11951,6 +11965,7 @@ export namespace Prisma {
     userId: number
     role: number
     content: number
+    requestType: number
     contextUsed: number
     createdAt: number
     _all: number
@@ -11962,6 +11977,7 @@ export namespace Prisma {
     userId?: true
     role?: true
     content?: true
+    requestType?: true
     contextUsed?: true
     createdAt?: true
   }
@@ -11971,6 +11987,7 @@ export namespace Prisma {
     userId?: true
     role?: true
     content?: true
+    requestType?: true
     contextUsed?: true
     createdAt?: true
   }
@@ -11980,6 +11997,7 @@ export namespace Prisma {
     userId?: true
     role?: true
     content?: true
+    requestType?: true
     contextUsed?: true
     createdAt?: true
     _all?: true
@@ -12062,6 +12080,7 @@ export namespace Prisma {
     userId: string
     role: $Enums.ChatRole
     content: string
+    requestType: $Enums.RequestType
     contextUsed: boolean
     createdAt: Date
     _count: ChatMessageCountAggregateOutputType | null
@@ -12088,6 +12107,7 @@ export namespace Prisma {
     userId?: boolean
     role?: boolean
     content?: boolean
+    requestType?: boolean
     contextUsed?: boolean
     createdAt?: boolean
     user?: boolean | UserDefaultArgs<ExtArgs>
@@ -12098,6 +12118,7 @@ export namespace Prisma {
     userId?: boolean
     role?: boolean
     content?: boolean
+    requestType?: boolean
     contextUsed?: boolean
     createdAt?: boolean
     user?: boolean | UserDefaultArgs<ExtArgs>
@@ -12108,6 +12129,7 @@ export namespace Prisma {
     userId?: boolean
     role?: boolean
     content?: boolean
+    requestType?: boolean
     contextUsed?: boolean
     createdAt?: boolean
     user?: boolean | UserDefaultArgs<ExtArgs>
@@ -12118,11 +12140,12 @@ export namespace Prisma {
     userId?: boolean
     role?: boolean
     content?: boolean
+    requestType?: boolean
     contextUsed?: boolean
     createdAt?: boolean
   }
 
-  export type ChatMessageOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"id" | "userId" | "role" | "content" | "contextUsed" | "createdAt", ExtArgs["result"]["chatMessage"]>
+  export type ChatMessageOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"id" | "userId" | "role" | "content" | "requestType" | "contextUsed" | "createdAt", ExtArgs["result"]["chatMessage"]>
   export type ChatMessageInclude<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     user?: boolean | UserDefaultArgs<ExtArgs>
   }
@@ -12143,6 +12166,7 @@ export namespace Prisma {
       userId: string
       role: $Enums.ChatRole
       content: string
+      requestType: $Enums.RequestType
       contextUsed: boolean
       createdAt: Date
     }, ExtArgs["result"]["chatMessage"]>
@@ -12573,6 +12597,7 @@ export namespace Prisma {
     readonly userId: FieldRef<"ChatMessage", 'String'>
     readonly role: FieldRef<"ChatMessage", 'ChatRole'>
     readonly content: FieldRef<"ChatMessage", 'String'>
+    readonly requestType: FieldRef<"ChatMessage", 'RequestType'>
     readonly contextUsed: FieldRef<"ChatMessage", 'Boolean'>
     readonly createdAt: FieldRef<"ChatMessage", 'DateTime'>
   }
@@ -14319,6 +14344,7 @@ export namespace Prisma {
     userId: 'userId',
     role: 'role',
     content: 'content',
+    requestType: 'requestType',
     contextUsed: 'contextUsed',
     createdAt: 'createdAt'
   };
@@ -14538,6 +14564,20 @@ export namespace Prisma {
    * Reference to a field of type 'ChatRole[]'
    */
   export type ListEnumChatRoleFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'ChatRole[]'>
+    
+
+
+  /**
+   * Reference to a field of type 'RequestType'
+   */
+  export type EnumRequestTypeFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'RequestType'>
+    
+
+
+  /**
+   * Reference to a field of type 'RequestType[]'
+   */
+  export type ListEnumRequestTypeFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'RequestType[]'>
     
 
 
@@ -15378,6 +15418,7 @@ export namespace Prisma {
     userId?: UuidFilter<"ChatMessage"> | string
     role?: EnumChatRoleFilter<"ChatMessage"> | $Enums.ChatRole
     content?: StringFilter<"ChatMessage"> | string
+    requestType?: EnumRequestTypeFilter<"ChatMessage"> | $Enums.RequestType
     contextUsed?: BoolFilter<"ChatMessage"> | boolean
     createdAt?: DateTimeFilter<"ChatMessage"> | Date | string
     user?: XOR<UserScalarRelationFilter, UserWhereInput>
@@ -15388,6 +15429,7 @@ export namespace Prisma {
     userId?: SortOrder
     role?: SortOrder
     content?: SortOrder
+    requestType?: SortOrder
     contextUsed?: SortOrder
     createdAt?: SortOrder
     user?: UserOrderByWithRelationInput
@@ -15401,6 +15443,7 @@ export namespace Prisma {
     userId?: UuidFilter<"ChatMessage"> | string
     role?: EnumChatRoleFilter<"ChatMessage"> | $Enums.ChatRole
     content?: StringFilter<"ChatMessage"> | string
+    requestType?: EnumRequestTypeFilter<"ChatMessage"> | $Enums.RequestType
     contextUsed?: BoolFilter<"ChatMessage"> | boolean
     createdAt?: DateTimeFilter<"ChatMessage"> | Date | string
     user?: XOR<UserScalarRelationFilter, UserWhereInput>
@@ -15411,6 +15454,7 @@ export namespace Prisma {
     userId?: SortOrder
     role?: SortOrder
     content?: SortOrder
+    requestType?: SortOrder
     contextUsed?: SortOrder
     createdAt?: SortOrder
     _count?: ChatMessageCountOrderByAggregateInput
@@ -15426,6 +15470,7 @@ export namespace Prisma {
     userId?: UuidWithAggregatesFilter<"ChatMessage"> | string
     role?: EnumChatRoleWithAggregatesFilter<"ChatMessage"> | $Enums.ChatRole
     content?: StringWithAggregatesFilter<"ChatMessage"> | string
+    requestType?: EnumRequestTypeWithAggregatesFilter<"ChatMessage"> | $Enums.RequestType
     contextUsed?: BoolWithAggregatesFilter<"ChatMessage"> | boolean
     createdAt?: DateTimeWithAggregatesFilter<"ChatMessage"> | Date | string
   }
@@ -16384,6 +16429,7 @@ export namespace Prisma {
     id?: string
     role: $Enums.ChatRole
     content: string
+    requestType?: $Enums.RequestType
     contextUsed?: boolean
     createdAt?: Date | string
     user: UserCreateNestedOneWithoutChatMessagesInput
@@ -16394,6 +16440,7 @@ export namespace Prisma {
     userId: string
     role: $Enums.ChatRole
     content: string
+    requestType?: $Enums.RequestType
     contextUsed?: boolean
     createdAt?: Date | string
   }
@@ -16402,6 +16449,7 @@ export namespace Prisma {
     id?: StringFieldUpdateOperationsInput | string
     role?: EnumChatRoleFieldUpdateOperationsInput | $Enums.ChatRole
     content?: StringFieldUpdateOperationsInput | string
+    requestType?: EnumRequestTypeFieldUpdateOperationsInput | $Enums.RequestType
     contextUsed?: BoolFieldUpdateOperationsInput | boolean
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     user?: UserUpdateOneRequiredWithoutChatMessagesNestedInput
@@ -16412,6 +16460,7 @@ export namespace Prisma {
     userId?: StringFieldUpdateOperationsInput | string
     role?: EnumChatRoleFieldUpdateOperationsInput | $Enums.ChatRole
     content?: StringFieldUpdateOperationsInput | string
+    requestType?: EnumRequestTypeFieldUpdateOperationsInput | $Enums.RequestType
     contextUsed?: BoolFieldUpdateOperationsInput | boolean
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
   }
@@ -16421,6 +16470,7 @@ export namespace Prisma {
     userId: string
     role: $Enums.ChatRole
     content: string
+    requestType?: $Enums.RequestType
     contextUsed?: boolean
     createdAt?: Date | string
   }
@@ -16429,6 +16479,7 @@ export namespace Prisma {
     id?: StringFieldUpdateOperationsInput | string
     role?: EnumChatRoleFieldUpdateOperationsInput | $Enums.ChatRole
     content?: StringFieldUpdateOperationsInput | string
+    requestType?: EnumRequestTypeFieldUpdateOperationsInput | $Enums.RequestType
     contextUsed?: BoolFieldUpdateOperationsInput | boolean
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
   }
@@ -16438,6 +16489,7 @@ export namespace Prisma {
     userId?: StringFieldUpdateOperationsInput | string
     role?: EnumChatRoleFieldUpdateOperationsInput | $Enums.ChatRole
     content?: StringFieldUpdateOperationsInput | string
+    requestType?: EnumRequestTypeFieldUpdateOperationsInput | $Enums.RequestType
     contextUsed?: BoolFieldUpdateOperationsInput | boolean
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
   }
@@ -17484,11 +17536,19 @@ export namespace Prisma {
     not?: NestedEnumChatRoleFilter<$PrismaModel> | $Enums.ChatRole
   }
 
+  export type EnumRequestTypeFilter<$PrismaModel = never> = {
+    equals?: $Enums.RequestType | EnumRequestTypeFieldRefInput<$PrismaModel>
+    in?: $Enums.RequestType[] | ListEnumRequestTypeFieldRefInput<$PrismaModel>
+    notIn?: $Enums.RequestType[] | ListEnumRequestTypeFieldRefInput<$PrismaModel>
+    not?: NestedEnumRequestTypeFilter<$PrismaModel> | $Enums.RequestType
+  }
+
   export type ChatMessageCountOrderByAggregateInput = {
     id?: SortOrder
     userId?: SortOrder
     role?: SortOrder
     content?: SortOrder
+    requestType?: SortOrder
     contextUsed?: SortOrder
     createdAt?: SortOrder
   }
@@ -17498,6 +17558,7 @@ export namespace Prisma {
     userId?: SortOrder
     role?: SortOrder
     content?: SortOrder
+    requestType?: SortOrder
     contextUsed?: SortOrder
     createdAt?: SortOrder
   }
@@ -17507,6 +17568,7 @@ export namespace Prisma {
     userId?: SortOrder
     role?: SortOrder
     content?: SortOrder
+    requestType?: SortOrder
     contextUsed?: SortOrder
     createdAt?: SortOrder
   }
@@ -17519,6 +17581,16 @@ export namespace Prisma {
     _count?: NestedIntFilter<$PrismaModel>
     _min?: NestedEnumChatRoleFilter<$PrismaModel>
     _max?: NestedEnumChatRoleFilter<$PrismaModel>
+  }
+
+  export type EnumRequestTypeWithAggregatesFilter<$PrismaModel = never> = {
+    equals?: $Enums.RequestType | EnumRequestTypeFieldRefInput<$PrismaModel>
+    in?: $Enums.RequestType[] | ListEnumRequestTypeFieldRefInput<$PrismaModel>
+    notIn?: $Enums.RequestType[] | ListEnumRequestTypeFieldRefInput<$PrismaModel>
+    not?: NestedEnumRequestTypeWithAggregatesFilter<$PrismaModel> | $Enums.RequestType
+    _count?: NestedIntFilter<$PrismaModel>
+    _min?: NestedEnumRequestTypeFilter<$PrismaModel>
+    _max?: NestedEnumRequestTypeFilter<$PrismaModel>
   }
 
   export type BigIntFilter<$PrismaModel = never> = {
@@ -18528,6 +18600,10 @@ export namespace Prisma {
     set?: $Enums.ChatRole
   }
 
+  export type EnumRequestTypeFieldUpdateOperationsInput = {
+    set?: $Enums.RequestType
+  }
+
   export type UserUpdateOneRequiredWithoutChatMessagesNestedInput = {
     create?: XOR<UserCreateWithoutChatMessagesInput, UserUncheckedCreateWithoutChatMessagesInput>
     connectOrCreate?: UserCreateOrConnectWithoutChatMessagesInput
@@ -18967,6 +19043,13 @@ export namespace Prisma {
     not?: NestedEnumChatRoleFilter<$PrismaModel> | $Enums.ChatRole
   }
 
+  export type NestedEnumRequestTypeFilter<$PrismaModel = never> = {
+    equals?: $Enums.RequestType | EnumRequestTypeFieldRefInput<$PrismaModel>
+    in?: $Enums.RequestType[] | ListEnumRequestTypeFieldRefInput<$PrismaModel>
+    notIn?: $Enums.RequestType[] | ListEnumRequestTypeFieldRefInput<$PrismaModel>
+    not?: NestedEnumRequestTypeFilter<$PrismaModel> | $Enums.RequestType
+  }
+
   export type NestedEnumChatRoleWithAggregatesFilter<$PrismaModel = never> = {
     equals?: $Enums.ChatRole | EnumChatRoleFieldRefInput<$PrismaModel>
     in?: $Enums.ChatRole[] | ListEnumChatRoleFieldRefInput<$PrismaModel>
@@ -18975,6 +19058,16 @@ export namespace Prisma {
     _count?: NestedIntFilter<$PrismaModel>
     _min?: NestedEnumChatRoleFilter<$PrismaModel>
     _max?: NestedEnumChatRoleFilter<$PrismaModel>
+  }
+
+  export type NestedEnumRequestTypeWithAggregatesFilter<$PrismaModel = never> = {
+    equals?: $Enums.RequestType | EnumRequestTypeFieldRefInput<$PrismaModel>
+    in?: $Enums.RequestType[] | ListEnumRequestTypeFieldRefInput<$PrismaModel>
+    notIn?: $Enums.RequestType[] | ListEnumRequestTypeFieldRefInput<$PrismaModel>
+    not?: NestedEnumRequestTypeWithAggregatesFilter<$PrismaModel> | $Enums.RequestType
+    _count?: NestedIntFilter<$PrismaModel>
+    _min?: NestedEnumRequestTypeFilter<$PrismaModel>
+    _max?: NestedEnumRequestTypeFilter<$PrismaModel>
   }
 
   export type NestedBigIntFilter<$PrismaModel = never> = {
@@ -19284,6 +19377,7 @@ export namespace Prisma {
     id?: string
     role: $Enums.ChatRole
     content: string
+    requestType?: $Enums.RequestType
     contextUsed?: boolean
     createdAt?: Date | string
   }
@@ -19292,6 +19386,7 @@ export namespace Prisma {
     id?: string
     role: $Enums.ChatRole
     content: string
+    requestType?: $Enums.RequestType
     contextUsed?: boolean
     createdAt?: Date | string
   }
@@ -19615,6 +19710,7 @@ export namespace Prisma {
     userId?: UuidFilter<"ChatMessage"> | string
     role?: EnumChatRoleFilter<"ChatMessage"> | $Enums.ChatRole
     content?: StringFilter<"ChatMessage"> | string
+    requestType?: EnumRequestTypeFilter<"ChatMessage"> | $Enums.RequestType
     contextUsed?: BoolFilter<"ChatMessage"> | boolean
     createdAt?: DateTimeFilter<"ChatMessage"> | Date | string
   }
@@ -21454,6 +21550,7 @@ export namespace Prisma {
     id?: string
     role: $Enums.ChatRole
     content: string
+    requestType?: $Enums.RequestType
     contextUsed?: boolean
     createdAt?: Date | string
   }
@@ -21693,6 +21790,7 @@ export namespace Prisma {
     id?: StringFieldUpdateOperationsInput | string
     role?: EnumChatRoleFieldUpdateOperationsInput | $Enums.ChatRole
     content?: StringFieldUpdateOperationsInput | string
+    requestType?: EnumRequestTypeFieldUpdateOperationsInput | $Enums.RequestType
     contextUsed?: BoolFieldUpdateOperationsInput | boolean
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
   }
@@ -21701,6 +21799,7 @@ export namespace Prisma {
     id?: StringFieldUpdateOperationsInput | string
     role?: EnumChatRoleFieldUpdateOperationsInput | $Enums.ChatRole
     content?: StringFieldUpdateOperationsInput | string
+    requestType?: EnumRequestTypeFieldUpdateOperationsInput | $Enums.RequestType
     contextUsed?: BoolFieldUpdateOperationsInput | boolean
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
   }
@@ -21709,6 +21808,7 @@ export namespace Prisma {
     id?: StringFieldUpdateOperationsInput | string
     role?: EnumChatRoleFieldUpdateOperationsInput | $Enums.ChatRole
     content?: StringFieldUpdateOperationsInput | string
+    requestType?: EnumRequestTypeFieldUpdateOperationsInput | $Enums.RequestType
     contextUsed?: BoolFieldUpdateOperationsInput | boolean
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
   }

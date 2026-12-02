@@ -164,6 +164,8 @@ const locationService = {
       details: {
         weights,
         threshold,
+        province: data.province || null,
+        city: data.city || null,
         populationDensity: (data.province && data.city && populationDensityData[data.province]?.[data.city]) || null,
         normalizedMatrix: {
           rentCost: parseFloat(normRent.toFixed(4)),

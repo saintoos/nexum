@@ -33,7 +33,7 @@ const updateConsent = async (req, res, next) => {
 
 const sendUserChat = async (req, res, next) => {
   try {
-    const { message, allowContext } = req.body;
+    const { message, allowContext, requestType = "CHAT" } = req.body;
     const isStream =
       req.headers.accept?.includes("text/event-stream") ||
       req.query.stream === "true" ||
@@ -49,7 +49,7 @@ const sendUserChat = async (req, res, next) => {
       const result = await aiService.sendChat(
         req.user.id,
         message,
-        { allowContext },
+        { allowContext, requestType },
         (chunk) => {
           res.write(`data: ${JSON.stringify({ chunk })}\n\n`);
         }
@@ -61,6 +61,7 @@ const sendUserChat = async (req, res, next) => {
       // Mode Standar REST JSON (Cocok untuk Postman & Pengujian API)
       const result = await aiService.sendChat(req.user.id, message, {
         allowContext,
+        requestType,
       });
       res.status(200).json({
         success: true,
@@ -88,7 +89,7 @@ const getChatHistory = async (req, res, next) => {
 
 const deleteChatHistory = async (req, res, next) => {
   try {
-    const result = await aiService.deleteChatHistory(req.user.id);
+    const result = await aiService.deleteChatHistory(req.user.id, req.query);
     res.status(200).json({
       success: true,
       message: result.message || "Riwayat percakapan berhasil dibersihkan.",

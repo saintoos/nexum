@@ -56,9 +56,23 @@ const checkUserProfile = async (req, res, next) => {
   }
 };
 
+const changePassword = async (req, res, next) => {
+  try {
+    const result = await authService.changePassword(req.user.id, req.body, { ip: req.ip });
+    res.status(200).json({
+      success: true,
+      message: result.message,
+      data: null,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   register,
   login,
   logout,
   checkUserProfile,
+  changePassword,
 };

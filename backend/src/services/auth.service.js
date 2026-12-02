@@ -266,6 +266,64 @@ const authService = {
     const { passwordHash: _, ...safeUser } = user;
     return safeUser;
   },
+
+  /**
+   * Mengubah kata sandi akun yang sedang login (termasuk Admin)
+   * @param {string} userId
+   * @param {Object} payload
+   * @param {string} payload.currentPassword
+   * @param {string} payload.newPassword
+   * @param {Object} [meta]
+   */
+  async changePassword(userId, { currentPassword, newPassword }, meta = {}) {
+    if (!currentPassword || typeof currentPassword !== "string") {
+      const error = new Error("Kata sandi lama wajib diisi.");
+      error.status = 400;
+      error.code = "CURRENT_PASSWORD_REQUIRED";
+      throw error;
+    }
+
+    if (!newPassword || typeof newPassword !== "string" || newPassword.length < 6) {
+      const error = new Error("Kata sandi baru minimal 6 karakter.");
+      error.status = 400;
+      error.code = "INVALID_NEW_PASSWORD";
+      throw error;
+    }
+
+    const user = await userRepository.findById(userId);
+    if (!user) {
+      const error = new Error("Pengguna tidak ditemukan.");
+      error.status = 404;
+      error.code = "USER_NOT_FOUND";
+      throw error;
+    }
+
+    const isMatch = await bcrypt.compare(currentPassword, user.passwordHash);
+    if (!isMatch) {
+      const error = new Error("Kata sandi lama yang Anda masukkan salah.");
+      error.status = 400;
+      error.code = "WRONG_CURRENT_PASSWORD";
+      throw error;
+    }
+
+    const newHash = await bcrypt.hash(newPassword, 10);
+    await userRepository.update(userId, { passwordHash: newHash });
+
+    activityLogRepository
+      .create({
+        userId,
+        eventType: user.role === "ADMIN" ? "ADMIN_CHANGE_PASSWORD" : "USER_CHANGE_PASSWORD",
+        level: "WARN",
+        component: "AUTH",
+        message: `${user.role === "ADMIN" ? "Admin" : "Pengguna"} ${user.email} memperbarui kata sandi akunnya`,
+        metadata: { email: user.email, role: user.role, ip: meta.ip || null },
+      })
+      .catch(() => {});
+
+    return {
+      message: "Kata sandi berhasil diperbarui.",
+    };
+  },
 };
 
 module.exports = authService;

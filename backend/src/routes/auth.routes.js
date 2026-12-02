@@ -29,4 +29,10 @@ router.post("/logout", authenticateToken, authController.logout);
  */
 router.get("/me", authenticateToken, authController.checkUserProfile);
 
+/**
+ * Endpoint Ubah Kata Sandi Akun Sendiri (Admin / UMKM)
+ * PATCH /api/auth/password
+ */
+router.patch("/password", authenticateToken, authController.changePassword);
+
 module.exports = router;

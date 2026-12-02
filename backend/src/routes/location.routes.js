@@ -21,6 +21,12 @@ router.post("/analysis", analysisLimiter, validate(locationAnalysisSchema), loca
 router.get("/config", locationController.getLocationConfig);
 
 /**
+ * Endpoint Konfigurasi Bobot SAW Lokasi Aktif
+ * GET /api/location/config
+ */
+router.get("/config", locationController.getLocationConfig);
+
+/**
  * Endpoint Riwayat Analisis Lokasi
  * GET /api/location/history
  */

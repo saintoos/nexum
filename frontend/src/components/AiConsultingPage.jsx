@@ -3,6 +3,7 @@ import * as XLSX from "xlsx";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import TopNavbar from "./TopNavbar";
+import { SkeletonChatList } from "./Skeleton";
 import {
   LayoutGrid,
   MapPin,
@@ -269,6 +270,7 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
   const [isCopied, setIsCopied] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(true);
 
   const messagesEndRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -372,6 +374,8 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
         }
       } catch (err) {
         console.warn("Gagal memuat history chat dari backend:", err);
+      } finally {
+        setIsLoadingHistory(false);
       }
     };
 
@@ -847,7 +851,11 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
 
             {/* Chat Messages Container */}
             <div className="space-y-5">
-              {messages.length === 0 && !isLoading && (
+              {isLoadingHistory && messages.length === 0 && (
+                <SkeletonChatList />
+              )}
+
+              {messages.length === 0 && !isLoading && !isLoadingHistory && (
                 <div className="bg-white border border-dashed border-slate-200/90 rounded-2xl p-8 sm:p-10 text-center space-y-3 shadow-xs">
                   <div className="w-12 h-12 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
                     <Bot size={24} />

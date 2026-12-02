@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import * as XLSX from "xlsx";
 import TopNavbar from "./TopNavbar";
+import { Skeleton, SkeletonCard, SkeletonTable } from "./Skeleton";
 import {
   LayoutGrid,
   MapPin,
@@ -1265,20 +1266,8 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
         return;
       }
 
-<<<<<<< HEAD
-      // Fallback pemrosesan berkas secara langsung di sisi browser menggunakan XLSX Parser
-      let clientPeriods = [];
-      let clientAnalysis = null;
-      try {
-        const arrayBuffer = await file.arrayBuffer();
-        clientPeriods = parseClientExcel(arrayBuffer);
-        clientAnalysis = evaluateClientRisk(clientPeriods, file.name, activeFinancialConfig);
-      } catch (parseErr) {
-        console.warn("Gagal memproses berkas Excel di sisi klien:", parseErr);
-=======
       if (response && !response.ok) {
         const errJson = await response.json().catch(() => ({}));
->>>>>>> 728fe5172b52f4136809e86596d8564ab2d2440c
         throw new Error(
           errJson.error ||
             errJson.message ||
@@ -1636,12 +1625,33 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
               </div>
             </div>
 
-            {/* JIKA DATA MASIH LOADING */}
+            {/* JIKA DATA MASIH LOADING (SKELETON SHIMMER MODERN) */}
             {isLoadingData && (
-              <div className="bg-white rounded-xl border border-slate-200/80 p-12 text-center space-y-3">
-                <Loader2 size={32} className="animate-spin text-blue-600 mx-auto" />
-                <p className="text-sm font-semibold text-slate-700">Mengambil data analisis keuangan dari server...</p>
-                <p className="text-xs text-slate-400">Menghubungkan ke database dan memvalidasi rekam rasio SAK EMKM.</p>
+              <div className="space-y-6">
+                <Skeleton className="h-12 w-full rounded-xl" />
+                <div className="bg-white rounded-xl border border-slate-200/80 p-5 sm:p-6 shadow-xs space-y-4">
+                  <div className="flex items-center justify-between">
+                    <Skeleton className="h-6 w-56" />
+                    <Skeleton className="h-8 w-32 rounded-lg" />
+                  </div>
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                    <div className="lg:col-span-7 space-y-3">
+                      <Skeleton className="h-24 w-full rounded-xl" />
+                      <Skeleton className="h-24 w-full rounded-xl" />
+                    </div>
+                    <div className="lg:col-span-5">
+                      <Skeleton className="h-52 w-full rounded-xl" />
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <SkeletonCard />
+                  <SkeletonCard />
+                  <SkeletonCard />
+                </div>
+                <div className="bg-white rounded-xl border border-slate-200/80 p-5 shadow-xs">
+                  <SkeletonTable rows={4} cols={6} />
+                </div>
               </div>
             )}
 
@@ -1765,11 +1775,25 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
                   </div>
 
                   {isAiLoading ? (
-                    <div className="py-6 flex flex-col items-center justify-center gap-2 text-indigo-600">
-                      <Loader2 size={24} className="animate-spin" />
-                      <p className="text-xs font-medium text-slate-600">
-                        Gemini AI sedang mengevaluasi perputaran kas, margin laba, dan rasio solvabilitas Anda...
-                      </p>
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 py-2">
+                      <div className="lg:col-span-7 space-y-3">
+                        <div className="bg-white/80 p-4 rounded-xl border border-indigo-100/80 space-y-2">
+                          <Skeleton className="h-3.5 w-44" />
+                          <Skeleton className="h-3 w-full" />
+                          <Skeleton className="h-3 w-5/6" />
+                        </div>
+                        <div className="bg-white/80 p-4 rounded-xl border border-blue-100/80 space-y-2">
+                          <Skeleton className="h-3.5 w-40" />
+                          <Skeleton className="h-3 w-full" />
+                          <Skeleton className="h-3 w-4/5" />
+                        </div>
+                      </div>
+                      <div className="lg:col-span-5 bg-white/80 p-4 rounded-xl border border-indigo-100/80 space-y-3">
+                        <Skeleton className="h-4 w-48" />
+                        <Skeleton className="h-12 w-full rounded-lg" />
+                        <Skeleton className="h-12 w-full rounded-lg" />
+                        <Skeleton className="h-12 w-full rounded-lg" />
+                      </div>
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">

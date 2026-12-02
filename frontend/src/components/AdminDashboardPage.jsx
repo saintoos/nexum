@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { Skeleton, SkeletonTable } from "./Skeleton";
 import {
   ShieldCheck,
   LayoutDashboard,
@@ -122,36 +123,22 @@ export default function AdminDashboardPage({
   const [userLoadError, setUserLoadError] = useState("");
   const [userSearch, setUserSearch] = useState("");
 
-  // Audit Logs
-  const [auditLogs, setAuditLogs] = useState([
-    {
-      id: "log-1",
-      timestamp: "17 Nov 2026, 14:15",
-      actor: adminEmail || "daffarazan616@students.unnes.ac.id",
-      action: "UPDATE_CONFIG",
-      target: "LOCATION_SAW_v1.2",
-      ip: "127.0.0.1",
-      status: "SUCCESS",
-    },
-    {
-      id: "log-2",
-      timestamp: "17 Nov 2026, 11:30",
-      actor: adminEmail || "daffarazan616@students.unnes.ac.id",
-      action: "AUTH_LOGIN",
-      target: "Admin Portal Session",
-      ip: "127.0.0.1",
-      status: "SUCCESS",
-    },
-    {
-      id: "log-3",
-      timestamp: "16 Nov 2026, 18:42",
-      actor: "siti@contoh.com",
-      action: "AUTH_LOGIN",
-      target: "UMKM Portal Session",
-      ip: "182.253.12.98",
-      status: "SUCCESS",
-    },
-  ]);
+  // Statistik Platform & Audit Logs Riil dari Database PostgreSQL
+  const [platformStats, setPlatformStats] = useState({
+    totalLocationAnalyses: 0,
+    avgLocationScore: 0,
+    totalFinancialAnalyses: 0,
+    totalChatMessages: 0,
+  });
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [isLoadingLogs, setIsLoadingLogs] = useState(true);
+
+  const normalizeSawWeights = (w = {}) => ({
+    rentCost: Number(w.rentCost ?? w.rent ?? 0.3) || 0,
+    competitorCount: Number(w.competitorCount ?? w.competitors ?? 0.25) || 0,
+    accessibility: Number(w.accessibility ?? 0.2) || 0,
+    marketPotential: Number(w.marketPotential ?? w.market ?? 0.25) || 0,
+  });
 
   // Total bobot SAW
   const totalSawWeight = Object.values(sawConfig.weights).reduce(
@@ -186,7 +173,14 @@ export default function AdminDashboardPage({
         const savedSaw = localStorage.getItem("nexum_saw_config");
         if (savedSaw) {
           const parsedSaw = JSON.parse(savedSaw);
-          if (parsedSaw?.weights) setSawConfig((prev) => ({ ...prev, ...parsedSaw }));
+          if (parsedSaw?.weights) {
+            setSawConfig((prev) => ({
+              ...prev,
+              ...parsedSaw,
+              threshold: Number(parsedSaw.threshold ?? prev.threshold ?? 65.0),
+              weights: normalizeSawWeights(parsedSaw.weights),
+            }));
+          }
         }
         const savedFin = localStorage.getItem("nexum_financial_config");
         if (savedFin) {
@@ -216,7 +210,7 @@ export default function AdminDashboardPage({
             const updatedSaw = {
               version: `v${locCfg.versionNumber || 1}.0 (Aktif)`,
               threshold: Number(locCfg.parameters.threshold ?? 65.0),
-              weights: locCfg.parameters.weights,
+              weights: normalizeSawWeights(locCfg.parameters.weights),
               note: locCfg.note || "Konfigurasi aktif dari server",
             };
             setSawConfig(updatedSaw);
@@ -340,18 +334,74 @@ export default function AdminDashboardPage({
     };
 
     loadUsersFromDb();
+    loadAdminLogsAndStats();
   }, []);
 
-  // Handler ubah password admin
-  const handleChangePassword = (e) => {
+  // Fungsi muat Statistik & Audit Log riil dari Database PostgreSQL
+  const loadAdminLogsAndStats = async () => {
+    setIsLoadingLogs(true);
+    try {
+      const headers = getAuthHeaders();
+      const fetchWithFallback = async (path) => {
+        try {
+          const r = await fetch(path, { headers });
+          if (r && r.ok) return r;
+        } catch (_) {}
+        return fetch(`http://localhost:5000${path}`, { headers }).catch(() => null);
+      };
+
+      const [statsRes, logsRes] = await Promise.all([
+        fetchWithFallback("/api/admin/statistics"),
+        fetchWithFallback("/api/admin/logs?limit=50"),
+      ]);
+
+      if (statsRes && statsRes.ok) {
+        const statsJson = await statsRes.json();
+        const ov = statsJson.data?.overview || {};
+        setPlatformStats({
+          totalLocationAnalyses: Number(ov.totalLocationAnalyses || 0),
+          avgLocationScore: Number(ov.avgLocationScore || 0),
+          totalFinancialAnalyses: Number(ov.totalFinancialAnalyses || 0),
+          totalChatMessages: Number(ov.totalChatMessages || 0),
+        });
+      }
+
+      if (logsRes && logsRes.ok) {
+        const logsJson = await logsRes.json();
+        const rows = logsJson.data || [];
+        setAuditLogs(
+          rows.map((l) => ({
+            id: l.id,
+            timestamp: new Date(l.createdAt).toLocaleDateString("id-ID", {
+              day: "2-digit",
+              month: "short",
+              year: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+            actor: l.user?.email || l.user?.name || "System",
+            action: l.eventType || "SYSTEM_EVENT",
+            target: l.message || l.component || "-",
+            ip: l.metadata?.ip || "127.0.0.1",
+            status: l.level === "ERROR" || l.level === "CRITICAL" ? "FAILED" : "SUCCESS",
+          }))
+        );
+      }
+    } catch (err) {
+      console.warn("Gagal memuat statistik & audit log dari backend:", err);
+    } finally {
+      setIsLoadingLogs(false);
+    }
+  };
+
+  // Handler ubah password admin (Terintegrasi ke Database via PATCH /api/auth/password)
+  const handleChangePassword = async (e) => {
     e.preventDefault();
     setPasswordErrorMessage("");
     setPasswordSuccessMessage("");
 
-    const currentActualPassword = adminPassword || "Orbit!Kopi72#Langit9Biru";
-
-    if (currentPasswordInput !== currentActualPassword) {
-      setPasswordErrorMessage("Kata sandi lama yang Anda masukkan salah.");
+    if (!currentPasswordInput) {
+      setPasswordErrorMessage("Kata sandi lama wajib diisi.");
       return;
     }
 
@@ -365,28 +415,54 @@ export default function AdminDashboardPage({
       return;
     }
 
-    if (onUpdateAdminPassword) {
-      onUpdateAdminPassword(newPasswordInput);
+    try {
+      const headers = getAuthHeaders();
+      let res;
+      try {
+        res = await fetch("/api/auth/password", {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify({
+            currentPassword: currentPasswordInput,
+            newPassword: newPasswordInput,
+          }),
+        });
+      } catch (_) {
+        res = await fetch("http://localhost:5000/api/auth/password", {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify({
+            currentPassword: currentPasswordInput,
+            newPassword: newPasswordInput,
+          }),
+        }).catch(() => null);
+      }
+
+      if (!res) {
+        setPasswordErrorMessage("Server backend tidak dapat dijangkau.");
+        return;
+      }
+
+      const resJson = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPasswordErrorMessage(
+          resJson.message || resJson.error || "Gagal memperbarui kata sandi Administrator."
+        );
+        return;
+      }
+
+      if (onUpdateAdminPassword) {
+        onUpdateAdminPassword(newPasswordInput);
+      }
+
+      setPasswordSuccessMessage("Kata sandi Administrator berhasil diperbarui di database!");
+      setCurrentPasswordInput("");
+      setNewPasswordInput("");
+      setConfirmPasswordInput("");
+      loadAdminLogsAndStats();
+    } catch (err) {
+      setPasswordErrorMessage(err.message || "Terjadi kesalahan saat mengubah kata sandi.");
     }
-
-    setPasswordSuccessMessage("Kata sandi Administrator berhasil diperbarui!");
-    setCurrentPasswordInput("");
-    setNewPasswordInput("");
-    setConfirmPasswordInput("");
-
-    // Catat log
-    setAuditLogs((prev) => [
-      {
-        id: `log-${Date.now()}`,
-        timestamp: "Baru saja",
-        actor: adminEmail || "daffarazan616@students.unnes.ac.id",
-        action: "CHANGE_ADMIN_PASSWORD",
-        target: "Master Security Credentials",
-        ip: "127.0.0.1",
-        status: "SUCCESS",
-      },
-      ...prev,
-    ]);
   };
 
   // Handler simpan konfigurasi SAW (Sinkron ke Backend & Frontend User UMKM)
@@ -439,19 +515,7 @@ export default function AdminDashboardPage({
 
     setSawSaveSuccess(true);
     setTimeout(() => setSawSaveSuccess(false), 3000);
-
-    setAuditLogs((prev) => [
-      {
-        id: `log-${Date.now()}`,
-        timestamp: "Baru saja",
-        actor: adminEmail || "daffarazan616@students.unnes.ac.id",
-        action: "UPDATE_CONFIG",
-        target: `LOCATION_SAW_${sawConfig.version}`,
-        ip: "127.0.0.1",
-        status: "SUCCESS",
-      },
-      ...prev,
-    ]);
+    loadAdminLogsAndStats();
   };
 
   // Handler simpan konfigurasi finansial (Sinkron ke Backend & Frontend User UMKM)
@@ -522,19 +586,7 @@ export default function AdminDashboardPage({
 
     setFinanceSaveSuccess(true);
     setTimeout(() => setFinanceSaveSuccess(false), 3000);
-
-    setAuditLogs((prev) => [
-      {
-        id: `log-${Date.now()}`,
-        timestamp: "Baru saja",
-        actor: adminEmail || "daffarazan616@students.unnes.ac.id",
-        action: "UPDATE_CONFIG",
-        target: "FINANCIAL_SAK_EMKM_RULES",
-        ip: "127.0.0.1",
-        status: "SUCCESS",
-      },
-      ...prev,
-    ]);
+    loadAdminLogsAndStats();
   };
 
   // Handler toggle status user (Tersimpan ke Database)
@@ -887,10 +939,10 @@ export default function AdminDashboardPage({
                         EVALUASI LOKASI (SAW)
                       </span>
                       <div className="text-2xl font-black text-slate-900 mt-1">
-                        16 Simulasi
+                        {platformStats.totalLocationAnalyses} Simulasi
                       </div>
                       <span className="text-[11px] text-blue-600 font-semibold mt-1 inline-block">
-                        Rata-rata Skor: 74.2
+                        Rata-rata Skor: {platformStats.avgLocationScore}
                       </span>
                     </div>
                     <div className="w-12 h-12 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center">
@@ -904,10 +956,10 @@ export default function AdminDashboardPage({
                         MODEL BOBOT AKTIF
                       </span>
                       <div className="text-2xl font-black text-slate-900 mt-1">
-                        SAW v1.2
+                        SAW {String(sawConfig.version || "v1.0").replace(" (Aktif)", "")}
                       </div>
                       <span className="text-[11px] text-emerald-600 font-semibold mt-1 inline-block">
-                        Threshold: 65.0 (Optimal)
+                        Threshold: {sawConfig.threshold} (Aktif)
                       </span>
                     </div>
                     <div className="w-12 h-12 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
@@ -979,7 +1031,18 @@ export default function AdminDashboardPage({
                   </div>
 
                   <div className="divide-y divide-slate-100">
-                    {auditLogs.slice(0, 4).map((log) => (
+                    {isLoadingLogs ? (
+                      <div className="space-y-3 py-2">
+                        <Skeleton className="h-9 w-full" />
+                        <Skeleton className="h-9 w-full" />
+                        <Skeleton className="h-9 w-full" />
+                      </div>
+                    ) : auditLogs.length === 0 ? (
+                      <div className="py-6 text-center text-xs text-slate-400">
+                        Belum ada aktivitas sistem tercatat.
+                      </div>
+                    ) : (
+                      auditLogs.slice(0, 4).map((log) => (
                       <div
                         key={log.id}
                         className="py-3 flex items-center justify-between text-xs"
@@ -999,7 +1062,8 @@ export default function AdminDashboardPage({
                           <span>{log.timestamp}</span>
                         </div>
                       </div>
-                    ))}
+                    ))
+                    )}
                   </div>
                 </div>
               </div>
@@ -1424,8 +1488,8 @@ export default function AdminDashboardPage({
                       <tbody className="divide-y divide-slate-100 text-slate-700">
                         {isLoadingUsers ? (
                           <tr>
-                            <td colSpan={6} className="py-8 text-center text-slate-400 text-xs">
-                              Memuat daftar pengguna dari database...
+                            <td colSpan={6} className="p-4">
+                              <SkeletonTable rows={5} cols={6} />
                             </td>
                           </tr>
                         ) : filteredUsers.length === 0 ? (
@@ -1551,7 +1615,20 @@ export default function AdminDashboardPage({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-slate-700 font-mono text-[11px]">
-                        {auditLogs.map((log) => (
+                        {isLoadingLogs ? (
+                          <tr>
+                            <td colSpan={6} className="p-4">
+                              <SkeletonTable rows={5} cols={6} />
+                            </td>
+                          </tr>
+                        ) : auditLogs.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="py-8 text-center text-slate-400 text-xs font-sans">
+                              Belum ada log aktivitas sistem di database.
+                            </td>
+                          </tr>
+                        ) : (
+                        auditLogs.map((log) => (
                           <tr key={log.id} className="hover:bg-slate-50/50">
                             <td className="py-3 px-4 text-slate-500 whitespace-nowrap">
                               {log.timestamp}
@@ -1582,7 +1659,8 @@ export default function AdminDashboardPage({
                               </span>
                             </td>
                           </tr>
-                        ))}
+                        ))
+                        )}
                       </tbody>
                     </table>
                   </div>

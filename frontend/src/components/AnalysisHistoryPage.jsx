@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import TopNavbar from "./TopNavbar";
+import { SkeletonTable } from "./Skeleton";
 import {
   LayoutGrid,
   MapPin,
@@ -565,7 +566,11 @@ export default function AnalysisHistoryPage({ onLogout, onNavigate }) {
               )}
 
               {/* SECTION 3: TABLE DATA */}
-              {activeTab === "lokasi" ? (
+              {isLoadingHistory ? (
+                <div className="p-6">
+                  <SkeletonTable rows={5} cols={6} />
+                </div>
+              ) : activeTab === "lokasi" ? (
                 locationHistory.length === 0 ? (
                   <div className="p-12 text-center space-y-3">
                     <div className="w-12 h-12 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">

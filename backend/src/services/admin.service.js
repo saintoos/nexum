@@ -195,6 +195,7 @@ const adminService = {
       totalChatMessages,
       recentLogsResult,
       rolesDistribution,
+      locationScoreAgg,
     ] = await Promise.all([
       prisma.user.count(),
       prisma.user.count({ where: { isActive: true } }),
@@ -202,10 +203,13 @@ const adminService = {
       prisma.locationAnalysis.count(),
       prisma.financialAnalysis.count(),
       prisma.chatMessage.count(),
-      activityLogRepository.findManyWithPagination({ page: 1, limit: 5 }),
+      activityLogRepository.findManyWithPagination({ page: 1, limit: 10 }),
       prisma.user.groupBy({
         by: ["role"],
         _count: { id: true },
+      }),
+      prisma.locationAnalysis.aggregate({
+        _avg: { score: true },
       }),
     ]);
 
@@ -221,6 +225,9 @@ const adminService = {
         inactiveUsers: Math.max(0, totalUsers - activeUsers),
         totalBusinessProfiles,
         totalLocationAnalyses,
+        avgLocationScore: Number(
+          parseFloat(locationScoreAgg?._avg?.score ?? 0).toFixed(1)
+        ),
         totalFinancialAnalyses,
         totalChatMessages,
       },
@@ -230,6 +237,20 @@ const adminService = {
       },
       recentActivities: recentLogsResult.records || [],
     };
+  },
+
+  /**
+   * Mengambil riwayat log aktivitas/audit sistem dari database
+   * @param {Object} query
+   */
+  async getActivityLogs(query = {}) {
+    return activityLogRepository.findManyWithPagination({
+      page: query.page,
+      limit: query.limit || 50,
+      level: query.level || undefined,
+      eventType: query.eventType || undefined,
+      userId: query.userId || undefined,
+    });
   },
 
   /**

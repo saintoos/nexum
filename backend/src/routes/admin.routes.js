@@ -44,6 +44,12 @@ router.get("/statistics", adminController.getStatistics);
 router.get("/system-status", adminController.getSystemStatus);
 
 /**
+ * Riwayat Audit Log Aktivitas Sistem
+ * GET /api/admin/logs
+ */
+router.get("/logs", adminController.getActivityLogs);
+
+/**
  * Ambil Konfigurasi Aktif (Bobot SAW & Aturan Rasio Finansial)
  * GET /api/admin/configs
  */

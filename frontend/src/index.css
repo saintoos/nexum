@@ -8,3 +8,24 @@
     background-color: #f8fafd;
   }
 }
+
+@keyframes nexumShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    #eef2f7 0%,
+    #f8fafc 40%,
+    #e2e8f0 55%,
+    #eef2f7 100%
+  );
+  background-size: 200% 100%;
+  animation: nexumShimmer 1.5s infinite linear;
+}

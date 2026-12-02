@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import TopNavbar from "./TopNavbar";
+import { SkeletonProfileForm } from "./Skeleton";
 import {
   LayoutGrid,
   MapPin,
@@ -538,6 +539,11 @@ export default function BusinessProfilePage({ onLogout, onNavigate }) {
                   </div>
 
                   {/* Form */}
+                  {isLoading ? (
+                    <div className="mt-5">
+                      <SkeletonProfileForm />
+                    </div>
+                  ) : (
                   <form onSubmit={handleSave} className="mt-5 space-y-4">
                     {/* Row 1: Nama Usaha / Brand */}
                     <div>
@@ -875,6 +881,7 @@ export default function BusinessProfilePage({ onLogout, onNavigate }) {
                       </div>
                     </div>
                   </form>
+                  )}
                 </div>
 
                 {/* Card 2: Status Parameter Analitik Riil (Menggantikan Dummy Statis) */}

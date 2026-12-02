@@ -85,6 +85,20 @@ const getConfigs = async (req, res, next) => {
   }
 };
 
+const getActivityLogs = async (req, res, next) => {
+  try {
+    const logs = await adminService.getActivityLogs(req.query);
+    res.status(200).json({
+      success: true,
+      message: "Riwayat log aktivitas sistem berhasil diambil.",
+      data: logs.records,
+      pagination: logs.pagination,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 const updateLocationConfig = async (req, res, next) => {
   try {
     const updated = await adminService.updateLocationConfig(req.body, req.user);
@@ -134,6 +148,7 @@ module.exports = {
   getStatistics,
   getSystemStatus,
   getConfigs,
+  getActivityLogs,
   updateLocationConfig,
   updateFinancialConfig,
 };

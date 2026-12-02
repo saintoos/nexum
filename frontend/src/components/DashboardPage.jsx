@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import TopNavbar from "./TopNavbar";
+import { Skeleton, SkeletonCard, SkeletonListCards } from "./Skeleton";
 import {
   LayoutGrid,
   MapPin,
@@ -26,6 +27,7 @@ export default function DashboardPage({ onLogout, onNavigate }) {
   const [activeMenu, setActiveMenu] = useState("beranda");
 
   // State Data Keuangan (Dibaca dinamis dari laporan yang diunggah)
+  const [isLoadingDashboard, setIsLoadingDashboard] = useState(true);
   const [financialData, setFinancialData] = useState(null);
   const [financialPeriods, setFinancialPeriods] = useState([]);
   const [hasFinancialReport, setHasFinancialReport] = useState(false);
@@ -66,6 +68,7 @@ export default function DashboardPage({ onLogout, onNavigate }) {
 
   // 1. Memuat Data Keuangan & Lokasi Terbaru Langsung dari Backend per Akun
   const loadDashboardData = async () => {
+    setIsLoadingDashboard(true);
     const token =
       localStorage.getItem("token") ||
       sessionStorage.getItem("token") ||
@@ -158,6 +161,8 @@ export default function DashboardPage({ onLogout, onNavigate }) {
     } catch (e) {
       console.warn("Gagal memuat data lokasi dashboard:", e);
       setLatestLocation(null);
+    } finally {
+      setIsLoadingDashboard(false);
     }
   };
 
@@ -513,6 +518,31 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown.`;
               </div>
             </div>
 
+            {/* SKELETON SHIMMER SAAT MEMUAT DATA DASHBOARD */}
+            {isLoadingDashboard ? (
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <SkeletonCard />
+                  <SkeletonCard />
+                  <SkeletonCard />
+                  <SkeletonCard />
+                </div>
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                  <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200/80 p-5 shadow-xs space-y-4">
+                    <Skeleton className="h-5 w-56" />
+                    <Skeleton className="h-52 w-full rounded-xl" />
+                    <Skeleton className="h-14 w-full rounded-xl" />
+                  </div>
+                  <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200/80 p-5 shadow-xs space-y-4">
+                    <Skeleton className="h-5 w-48" />
+                    <Skeleton className="h-32 w-full rounded-xl" />
+                    <Skeleton className="h-24 w-full rounded-xl" />
+                  </div>
+                </div>
+                <SkeletonListCards count={2} cols={2} />
+              </div>
+            ) : (
+              <>
             {/* BANNER JIKA BELUM ADA LAPORAN KEUANGAN */}
             {!hasFinancialReport && (
               <div className="bg-gradient-to-r from-blue-50 via-white to-blue-50/50 border border-blue-200 rounded-xl p-5 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
@@ -1049,6 +1079,8 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown.`;
                 </button>
               </div>
             </div>
+              </>
+            )}
           </div>
         </main>
       </div>

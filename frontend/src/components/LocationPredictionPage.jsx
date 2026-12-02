@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from "react";
 import TopNavbar from "./TopNavbar";
+import { SkeletonListCards } from "./Skeleton";
 import populationDensityData from "../data/population_density.json";
 import {
   LayoutGrid,
@@ -379,7 +380,6 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
   ]);
   const [isCompareSaved, setIsCompareSaved] = useState(false);
 
-<<<<<<< HEAD
   // Konfigurasi Bobot SAW Aktif (Sinkron dari Pengaturan Admin via Backend & localStorage)
   const [activeSawConfig, setActiveSawConfig] = useState(() => {
     try {
@@ -427,8 +427,14 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
           const json = await res.json();
           const params = json.data?.parameters;
           if (params?.weights) {
+            const w = params.weights;
             const nextCfg = {
-              weights: params.weights,
+              weights: {
+                rentCost: Number(w.rentCost ?? w.rent ?? 0.3) || 0,
+                competitorCount: Number(w.competitorCount ?? w.competitors ?? 0.25) || 0,
+                accessibility: Number(w.accessibility ?? 0.2) || 0,
+                marketPotential: Number(w.marketPotential ?? w.market ?? 0.25) || 0,
+              },
               threshold: Number(params.threshold ?? 65.0),
             };
             setActiveSawConfig(nextCfg);
@@ -457,7 +463,7 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
     return () => window.removeEventListener("storage", handleStorage);
   }, []);
 
-  // Bobot SAW Tunggal (Dinamis mengikuti Konfigurasi Admin)
+  // Bobot SAW Tunggal (Dinamis mengikuti Konfigurasi Admin & selaras dengan backend)
   const calculateSaw = () => {
     const wRent = Number(activeSawConfig.weights?.rentCost ?? 0.3);
     const wComp = Number(activeSawConfig.weights?.competitorCount ?? 0.25);
@@ -465,17 +471,9 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
     const wMarket = Number(activeSawConfig.weights?.marketPotential ?? 0.25);
     const thresholdVal = Number(activeSawConfig.threshold ?? 65.0);
 
-    // Normalisasi Biaya Sewa (Cost attribute)
-    const costVal = parseFloat(rentCost) || 4500000;
-    const r1 = Math.min(1.0, Math.max(0.2, (3000000 / costVal) * 1.2));
-=======
-  // Bobot SAW Tunggal (diselaraskan persis dengan backend locationService.evaluateLocation):
-  // Biaya Sewa 30%, Kompetitor 25%, Aksesibilitas 20%, Potensi Pasar 25%, benchmarkRent = 10.000.000
-  const calculateSaw = () => {
     const benchmarkRent = 10000000;
     const costVal = Math.max(1, parseFloat(rentCost) || 4500000);
     const r1 = Math.min(1.0, benchmarkRent / costVal);
->>>>>>> 728fe5172b52f4136809e86596d8564ab2d2440c
 
     const compVal = Math.max(0, parseInt(competitors, 10) || 0);
     const r2 = 1.0 / (1.0 + compVal / 4.0);
@@ -486,20 +484,7 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
     const mktVal = Math.min(5, Math.max(1, parseInt(marketPotential, 10) || 3));
     const r4 = Math.min(1.0, Math.max(0.2, mktVal / 5.0));
 
-<<<<<<< HEAD
-    // Nilai Preferensi Vi = (w1*r1 + w2*r2 + w3*r3 + w4*r4) * 100
     const score = (r1 * wRent + r2 * wComp + r3 * wAccess + r4 * wMarket) * 100;
-    const roundedScore = Math.round(score * 10) / 10;
-
-    return {
-      score: roundedScore,
-      r1: Math.round(r1 * 100) / 100,
-      r2: Math.round(r2 * 100) / 100,
-      r3: Math.round(r3 * 100) / 100,
-      r4: Math.round(r4 * 100) / 100,
-      isFeasible: roundedScore >= thresholdVal,
-=======
-    const score = (r1 * 0.3 + r2 * 0.25 + r3 * 0.2 + r4 * 0.25) * 100;
     const roundedScore = parseFloat(score.toFixed(2));
 
     return {
@@ -508,8 +493,7 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
       r2: parseFloat(r2.toFixed(4)),
       r3: parseFloat(r3.toFixed(4)),
       r4: parseFloat(r4.toFixed(4)),
-      isFeasible: roundedScore >= 65.0,
->>>>>>> 728fe5172b52f4136809e86596d8564ab2d2440c
+      isFeasible: roundedScore >= thresholdVal,
     };
   };
 
@@ -2117,10 +2101,7 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
               </div>
 
               {isLoadingHistory ? (
-                <div className="flex items-center gap-2 text-xs text-slate-500 py-4">
-                  <Loader2 size={15} className="animate-spin text-blue-600" />
-                  <span>Memuat riwayat analisis lokasi dari database...</span>
-                </div>
+                <SkeletonListCards count={4} cols={2} />
               ) : savedHistory.length === 0 ? (
                 <div className="text-xs text-slate-500 py-4 text-center bg-slate-50/70 rounded-lg border border-dashed border-slate-200">
                   Belum ada riwayat analisis lokasi yang tersimpan di database untuk akun ini. Klik{" "}

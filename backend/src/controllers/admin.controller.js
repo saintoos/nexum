@@ -72,10 +72,68 @@ const getSystemStatus = async (req, res, next) => {
   }
 };
 
+const getConfigs = async (req, res, next) => {
+  try {
+    const configs = await adminService.getConfigs();
+    res.status(200).json({
+      success: true,
+      message: "Konfigurasi bobot SAW & aturan rasio berhasil diambil.",
+      data: configs,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const updateLocationConfig = async (req, res, next) => {
+  try {
+    const updated = await adminService.updateLocationConfig(req.body, req.user);
+    res.status(200).json({
+      success: true,
+      message: "Konfigurasi bobot SAW Lokasi berhasil diperbarui dan diaktifkan.",
+      data: updated,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const updateFinancialConfig = async (req, res, next) => {
+  try {
+    const updated = await adminService.updateFinancialConfig(req.body, req.user);
+    res.status(200).json({
+      success: true,
+      message: "Konfigurasi aturan rasio SAK EMKM berhasil diperbarui dan diaktifkan.",
+      data: updated,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const resetUserPassword = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { newPassword } = req.body;
+    const result = await adminService.resetUserPassword(id, newPassword, req.user);
+    res.status(200).json({
+      success: true,
+      message: "Kata sandi pengguna berhasil diatur ulang.",
+      data: result,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   getAllUsers,
   changeUserStatus,
   deleteUser,
+  resetUserPassword,
   getStatistics,
   getSystemStatus,
+  getConfigs,
+  updateLocationConfig,
+  updateFinancialConfig,
 };

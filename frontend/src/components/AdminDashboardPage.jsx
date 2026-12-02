@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   ShieldCheck,
   LayoutDashboard,
@@ -116,20 +116,10 @@ export default function AdminDashboardPage({
   ]);
   const [financeSaveSuccess, setFinanceSaveSuccess] = useState(false);
 
-  // State Data Pengguna UMKM (Hanya menyisakan Siti Rahma, profil bisnis dikosongkan)
-  const [userList, setUserList] = useState([
-    {
-      id: "usr-1",
-      name: "Siti Rahma",
-      businessName: "-",
-      sector: "-",
-      email: "siti@contoh.com",
-      nib: "-",
-      registeredAt: "12 Okt 2025",
-      locationAnalyses: 0,
-      isActive: true,
-    },
-  ]);
+  // State Data Pengguna UMKM (Dimuat langsung dari Database PostgreSQL)
+  const [userList, setUserList] = useState([]);
+  const [isLoadingUsers, setIsLoadingUsers] = useState(true);
+  const [userLoadError, setUserLoadError] = useState("");
   const [userSearch, setUserSearch] = useState("");
 
   // Audit Logs
@@ -175,6 +165,182 @@ export default function AdminDashboardPage({
     (a, b) => a + Number(b.weight),
     0
   );
+
+  // Helper ambil token admin
+  const getAuthHeaders = () => {
+    const token =
+      localStorage.getItem("token") ||
+      sessionStorage.getItem("token") ||
+      localStorage.getItem("nexum_token") ||
+      "";
+    const headers = { "Content-Type": "application/json" };
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    return headers;
+  };
+
+  // Sinkronkan konfigurasi aktif dari Backend / localStorage saat halaman Admin dibuka
+  useEffect(() => {
+    const loadActiveConfigs = async () => {
+      // 1. Muat dari localStorage terlebih dahulu agar instan
+      try {
+        const savedSaw = localStorage.getItem("nexum_saw_config");
+        if (savedSaw) {
+          const parsedSaw = JSON.parse(savedSaw);
+          if (parsedSaw?.weights) setSawConfig((prev) => ({ ...prev, ...parsedSaw }));
+        }
+        const savedFin = localStorage.getItem("nexum_financial_config");
+        if (savedFin) {
+          const parsedFin = JSON.parse(savedFin);
+          if (parsedFin?.rulesArray && Array.isArray(parsedFin.rulesArray)) {
+            setFinancialRules(parsedFin.rulesArray);
+          }
+        }
+      } catch (_) {}
+
+      // 2. Ambil konfigurasi terbaru dari backend
+      try {
+        const headers = getAuthHeaders();
+        let res;
+        try {
+          res = await fetch("/api/admin/configs", { headers });
+        } catch (_) {
+          res = await fetch("http://localhost:5000/api/admin/configs", { headers }).catch(() => null);
+        }
+
+        if (res && res.ok) {
+          const json = await res.json();
+          const locCfg = json.data?.location;
+          const finCfg = json.data?.financial;
+
+          if (locCfg?.parameters?.weights) {
+            const updatedSaw = {
+              version: `v${locCfg.versionNumber || 1}.0 (Aktif)`,
+              threshold: Number(locCfg.parameters.threshold ?? 65.0),
+              weights: locCfg.parameters.weights,
+              note: locCfg.note || "Konfigurasi aktif dari server",
+            };
+            setSawConfig(updatedSaw);
+            localStorage.setItem("nexum_saw_config", JSON.stringify(updatedSaw));
+          }
+
+          if (finCfg?.parameters?.benchmarks) {
+            const b = finCfg.parameters.benchmarks;
+            const d = finCfg.parameters.dangerThresholds || {};
+            const w = finCfg.parameters.weights || {};
+            const mappedRules = [
+              { key: "CR", name: "Current Ratio (Likuiditas)", weight: Number(w.CR ?? 0.15), warn: Number(b.crMinHealthy ?? 1.5), danger: Number(d.crDanger ?? 1.0) },
+              { key: "QR", name: "Quick Ratio (Likuiditas Cepat)", weight: Number(w.QR ?? 0.15), warn: Number(b.qrMinHealthy ?? 1.0), danger: Number(d.qrDanger ?? 0.7) },
+              { key: "NPM", name: "Net Profit Margin (Profitabilitas)", weight: Number(w.NPM ?? 0.2), warn: Number((b.npmMinHealthy ?? 10.0) / 100), danger: Number((d.npmDanger ?? 0.0) / 100) },
+              { key: "GPM", name: "Gross Profit Margin (Laba Kotor)", weight: Number(w.GPM ?? 0.1), warn: Number((b.gpmMinHealthy ?? 25.0) / 100), danger: Number((d.gpmDanger ?? 15.0) / 100) },
+              { key: "DAR", name: "Debt to Asset Ratio (Solvabilitas)", weight: Number(w.DAR ?? 0.1), warn: Number((b.darMaxHealthy ?? 50.0) / 100), danger: Number((d.darDanger ?? 70.0) / 100) },
+              { key: "DER", name: "Debt to Equity Ratio (Solvabilitas)", weight: Number(w.DER ?? 0.15), warn: Number((b.derMaxHealthy ?? 100.0) / 100), danger: Number((d.derDanger ?? 200.0) / 100) },
+            ];
+            setFinancialRules(mappedRules);
+            localStorage.setItem(
+              "nexum_financial_config",
+              JSON.stringify({
+                benchmarks: b,
+                dangerThresholds: d,
+                weights: w,
+                thresholds: finCfg.parameters.thresholds || { healthyMax: 33.9, warningMax: 66.9 },
+                rulesArray: mappedRules,
+              })
+            );
+          }
+        }
+      } catch (err) {
+        console.warn("Gagal memuat konfigurasi admin dari backend:", err);
+      }
+    };
+
+    loadActiveConfigs();
+
+    // 3. Muat Daftar Pengguna Riil dari Database
+    const loadUsersFromDb = async () => {
+      setIsLoadingUsers(true);
+      setUserLoadError("");
+      try {
+        let currentToken =
+          localStorage.getItem("token") ||
+          sessionStorage.getItem("token") ||
+          localStorage.getItem("nexum_token") ||
+          "";
+
+        // Jika sesi masih memakai mock_admin_token, tukar otomatis ke JWT ADMIN asli dari backend
+        if ((!currentToken || currentToken.startsWith("mock_")) && adminEmail && adminPassword) {
+          try {
+            const loginRes = await fetch("/api/auth/login", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+            }).catch(() =>
+              fetch("http://localhost:5000/api/auth/login", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+              }).catch(() => null)
+            );
+            if (loginRes && loginRes.ok) {
+              const loginJson = await loginRes.json();
+              if (loginJson.data?.token) {
+                currentToken = loginJson.data.token;
+                localStorage.setItem("token", currentToken);
+                localStorage.setItem("nexum_token", currentToken);
+              }
+            }
+          } catch (_) {}
+        }
+
+        const headers = { "Content-Type": "application/json" };
+        if (currentToken) headers["Authorization"] = `Bearer ${currentToken}`;
+
+        let res;
+        try {
+          res = await fetch("/api/admin/users?limit=100", { headers });
+        } catch (_) {
+          res = await fetch("http://localhost:5000/api/admin/users?limit=100", { headers }).catch(() => null);
+        }
+
+        if (res && res.ok) {
+          const json = await res.json();
+          const dbUsers = json.data?.users || [];
+          const mapped = dbUsers.map((u) => ({
+            id: u.id,
+            name: u.name || "-",
+            businessName: u.businessProfile?.name || "-",
+            sector: u.businessProfile?.sector || "-",
+            email: u.email,
+            role: u.role || "USER",
+            registeredAt: new Date(u.createdAt).toLocaleDateString("id-ID", {
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+            }),
+            locationAnalyses: u._count?.locationAnalyses || 0,
+            financialAnalyses: u._count?.financialAnalyses || 0,
+            isActive: Boolean(u.isActive),
+          }));
+          setUserList(mapped);
+        } else if (res) {
+          const errJson = await res.json().catch(() => ({}));
+          setUserLoadError(
+            errJson.message ||
+              errJson.error ||
+              `Gagal memuat pengguna (Status ${res.status}). Pastikan Anda login dengan akun Admin.`
+          );
+        } else {
+          setUserLoadError("Tidak dapat terhubung ke server backend (port 5000).");
+        }
+      } catch (err) {
+        console.warn("Gagal memuat daftar pengguna dari database:", err);
+        setUserLoadError("Gagal memuat daftar pengguna dari database.");
+      } finally {
+        setIsLoadingUsers(false);
+      }
+    };
+
+    loadUsersFromDb();
+  }, []);
 
   // Handler ubah password admin
   const handleChangePassword = (e) => {
@@ -223,12 +389,54 @@ export default function AdminDashboardPage({
     ]);
   };
 
-  // Handler simpan konfigurasi SAW
-  const handleSaveSaw = () => {
+  // Handler simpan konfigurasi SAW (Sinkron ke Backend & Frontend User UMKM)
+  const handleSaveSaw = async () => {
     if (!isSawValid) {
       alert("Total bobot kriteria harus tepat 100% (1.00)!");
       return;
     }
+
+    // 1. Simpan ke localStorage agar frontend user langsung sinkron
+    try {
+      localStorage.setItem("nexum_saw_config", JSON.stringify(sawConfig));
+    } catch (_) {}
+
+    // 2. Kirim ke Backend (/api/admin/configs/location)
+    try {
+      const headers = getAuthHeaders();
+      const payload = {
+        weights: sawConfig.weights,
+        threshold: Number(sawConfig.threshold),
+        note: sawConfig.note,
+      };
+      let res;
+      try {
+        res = await fetch("/api/admin/configs/location", {
+          method: "PUT",
+          headers,
+          body: JSON.stringify(payload),
+        });
+      } catch (_) {
+        res = await fetch("http://localhost:5000/api/admin/configs/location", {
+          method: "PUT",
+          headers,
+          body: JSON.stringify(payload),
+        }).catch(() => null);
+      }
+
+      if (res && res.ok) {
+        const json = await res.json();
+        const ver = json.data?.versionNumber;
+        if (ver) {
+          const updated = { ...sawConfig, version: `v${ver}.0 (Aktif)` };
+          setSawConfig(updated);
+          localStorage.setItem("nexum_saw_config", JSON.stringify(updated));
+        }
+      }
+    } catch (err) {
+      console.warn("Gagal menyimpan bobot SAW ke backend:", err);
+    }
+
     setSawSaveSuccess(true);
     setTimeout(() => setSawSaveSuccess(false), 3000);
 
@@ -246,64 +454,225 @@ export default function AdminDashboardPage({
     ]);
   };
 
-  // Handler simpan konfigurasi finansial
-  const handleSaveFinance = () => {
+  // Handler simpan konfigurasi finansial (Sinkron ke Backend & Frontend User UMKM)
+  const handleSaveFinance = async () => {
+    const byKey = {};
+    financialRules.forEach((r) => {
+      byKey[r.key] = r;
+    });
+
+    const payload = {
+      benchmarks: {
+        crMinHealthy: Number(byKey.CR?.warn ?? 1.5),
+        qrMinHealthy: Number(byKey.QR?.warn ?? 1.0),
+        npmMinHealthy: Number(((byKey.NPM?.warn ?? 0.05) * 100).toFixed(2)),
+        gpmMinHealthy: Number(((byKey.GPM?.warn ?? 0.3) * 100).toFixed(2)),
+        darMaxHealthy: Number(((byKey.DAR?.warn ?? 0.5) * 100).toFixed(2)),
+        derMaxHealthy: Number(((byKey.DER?.warn ?? 1.0) * 100).toFixed(2)),
+      },
+      dangerThresholds: {
+        crDanger: Number(byKey.CR?.danger ?? 1.0),
+        qrDanger: Number(byKey.QR?.danger ?? 0.7),
+        npmDanger: Number(((byKey.NPM?.danger ?? 0.0) * 100).toFixed(2)),
+        gpmDanger: Number(((byKey.GPM?.danger ?? 0.15) * 100).toFixed(2)),
+        darDanger: Number(((byKey.DAR?.danger ?? 0.7) * 100).toFixed(2)),
+        derDanger: Number(((byKey.DER?.danger ?? 2.0) * 100).toFixed(2)),
+      },
+      weights: {
+        CR: Number(byKey.CR?.weight ?? 0.15),
+        QR: Number(byKey.QR?.weight ?? 0.15),
+        NPM: Number(byKey.NPM?.weight ?? 0.2),
+        GPM: Number(byKey.GPM?.weight ?? 0.1),
+        DAR: Number(byKey.DAR?.weight ?? 0.1),
+        DER: Number(byKey.DER?.weight ?? 0.15),
+      },
+      thresholds: {
+        healthyMax: 33.9,
+        warningMax: 66.9,
+      },
+    };
+
+    // 1. Simpan ke localStorage agar frontend user langsung sinkron
+    try {
+      localStorage.setItem(
+        "nexum_financial_config",
+        JSON.stringify({ ...payload, rulesArray: financialRules })
+      );
+    } catch (_) {}
+
+    // 2. Kirim ke Backend (/api/admin/configs/financial)
+    try {
+      const headers = getAuthHeaders();
+      try {
+        await fetch("/api/admin/configs/financial", {
+          method: "PUT",
+          headers,
+          body: JSON.stringify(payload),
+        });
+      } catch (_) {
+        await fetch("http://localhost:5000/api/admin/configs/financial", {
+          method: "PUT",
+          headers,
+          body: JSON.stringify(payload),
+        }).catch(() => null);
+      }
+    } catch (err) {
+      console.warn("Gagal menyimpan aturan rasio ke backend:", err);
+    }
+
     setFinanceSaveSuccess(true);
     setTimeout(() => setFinanceSaveSuccess(false), 3000);
-  };
 
-  // Handler toggle status user
-  const toggleUserStatus = (id) => {
-    setUserList((prev) =>
-      prev.map((u) => (u.id === id ? { ...u, isActive: !u.isActive } : u))
-    );
-  };
-
-  // Handler reset password user
-  const handleResetUserPassword = () => {
-    if (!tempUserPassword || tempUserPassword.length < 6) {
-      alert("Password baru pengguna minimal 6 karakter.");
-      return;
-    }
-    setUserPasswordResetSuccess(
-      `Password untuk ${resetUserModal.name} berhasil diubah!`
-    );
-    setTimeout(() => {
-      setUserPasswordResetSuccess("");
-      setResetUserModal(null);
-      setTempUserPassword("");
-    }, 1500);
-  };
-
-  // Handler konfirmasi hapus pengguna secara permanen
-  const handleConfirmDeleteUser = () => {
-    if (!deleteUserModal) return;
-
-    const userToDelete = deleteUserModal;
-    setUserList((prev) => prev.filter((u) => u.id !== userToDelete.id));
-
-    // Catat ke Audit Log
     setAuditLogs((prev) => [
       {
         id: `log-${Date.now()}`,
         timestamp: "Baru saja",
         actor: adminEmail || "daffarazan616@students.unnes.ac.id",
-        action: "DELETE_USER",
-        target: `${userToDelete.name} (${userToDelete.email}) - Akun Dihapus`,
+        action: "UPDATE_CONFIG",
+        target: "FINANCIAL_SAK_EMKM_RULES",
         ip: "127.0.0.1",
-        status: "WARNING",
+        status: "SUCCESS",
       },
       ...prev,
     ]);
+  };
 
-    setDeleteSuccessMessage(
-      `Pengguna '${userToDelete.name}' (${userToDelete.email}) berhasil dihapus permanen.`
-    );
-    setDeleteUserModal(null);
+  // Handler toggle status user (Tersimpan ke Database)
+  const toggleUserStatus = async (id) => {
+    const target = userList.find((u) => u.id === id);
+    if (!target) return;
+    const nextStatus = !target.isActive;
 
-    setTimeout(() => {
-      setDeleteSuccessMessage("");
-    }, 4000);
+    try {
+      const headers = getAuthHeaders();
+      let res;
+      try {
+        res = await fetch(`/api/admin/users/${id}/status`, {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify({ isActive: nextStatus }),
+        });
+      } catch (_) {
+        res = await fetch(`http://localhost:5000/api/admin/users/${id}/status`, {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify({ isActive: nextStatus }),
+        });
+      }
+
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        alert(errJson.message || "Gagal memperbarui status pengguna.");
+        return;
+      }
+
+      setUserList((prev) =>
+        prev.map((u) => (u.id === id ? { ...u, isActive: nextStatus } : u))
+      );
+    } catch (err) {
+      alert("Gagal terhubung ke server: " + err.message);
+    }
+  };
+
+  // Handler reset password user (Tersimpan ke Database)
+  const handleResetUserPassword = async () => {
+    if (!tempUserPassword || tempUserPassword.length < 6) {
+      alert("Password baru pengguna minimal 6 karakter.");
+      return;
+    }
+
+    try {
+      const headers = getAuthHeaders();
+      let res;
+      try {
+        res = await fetch(`/api/admin/users/${resetUserModal.id}/password`, {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify({ newPassword: tempUserPassword }),
+        });
+      } catch (_) {
+        res = await fetch(`http://localhost:5000/api/admin/users/${resetUserModal.id}/password`, {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify({ newPassword: tempUserPassword }),
+        });
+      }
+
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        alert(errJson.message || "Gagal mengatur ulang password pengguna.");
+        return;
+      }
+
+      setUserPasswordResetSuccess(
+        `Password untuk ${resetUserModal.name} berhasil diubah di database!`
+      );
+      setTimeout(() => {
+        setUserPasswordResetSuccess("");
+        setResetUserModal(null);
+        setTempUserPassword("");
+      }, 1500);
+    } catch (err) {
+      alert("Gagal terhubung ke server: " + err.message);
+    }
+  };
+
+  // Handler konfirmasi hapus pengguna secara permanen (Hapus dari Database)
+  const handleConfirmDeleteUser = async () => {
+    if (!deleteUserModal) return;
+
+    const userToDelete = deleteUserModal;
+
+    try {
+      const headers = getAuthHeaders();
+      let res;
+      try {
+        res = await fetch(`/api/admin/users/${userToDelete.id}`, {
+          method: "DELETE",
+          headers,
+        });
+      } catch (_) {
+        res = await fetch(`http://localhost:5000/api/admin/users/${userToDelete.id}`, {
+          method: "DELETE",
+          headers,
+        });
+      }
+
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        alert(errJson.message || "Gagal menghapus akun pengguna.");
+        setDeleteUserModal(null);
+        return;
+      }
+
+      setUserList((prev) => prev.filter((u) => u.id !== userToDelete.id));
+
+      // Catat ke Audit Log
+      setAuditLogs((prev) => [
+        {
+          id: `log-${Date.now()}`,
+          timestamp: "Baru saja",
+          actor: adminEmail || "daffarazan616@students.unnes.ac.id",
+          action: "DELETE_USER",
+          target: `${userToDelete.name} (${userToDelete.email}) - Akun Dihapus`,
+          ip: "127.0.0.1",
+          status: "WARNING",
+        },
+        ...prev,
+      ]);
+
+      setDeleteSuccessMessage(
+        `Pengguna '${userToDelete.name}' (${userToDelete.email}) berhasil dihapus permanen dari database.`
+      );
+      setDeleteUserModal(null);
+
+      setTimeout(() => {
+        setDeleteSuccessMessage("");
+      }, 4000);
+    } catch (err) {
+      alert("Gagal terhubung ke server: " + err.message);
+      setDeleteUserModal(null);
+    }
   };
 
   const filteredUsers = userList.filter(
@@ -1032,6 +1401,13 @@ export default function AdminDashboardPage({
                   </div>
                 )}
 
+                {userLoadError && (
+                  <div className="p-3.5 bg-red-50 border border-red-200 text-red-800 rounded-xl text-xs font-semibold flex items-center gap-2">
+                    <AlertTriangle size={16} className="text-red-600 shrink-0" />
+                    <span>{userLoadError}</span>
+                  </div>
+                )}
+
                 <div className="bg-white rounded-xl border border-slate-200/80 overflow-hidden shadow-xs">
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
@@ -1046,11 +1422,31 @@ export default function AdminDashboardPage({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-slate-700">
-                        {filteredUsers.map((u) => (
+                        {isLoadingUsers ? (
+                          <tr>
+                            <td colSpan={6} className="py-8 text-center text-slate-400 text-xs">
+                              Memuat daftar pengguna dari database...
+                            </td>
+                          </tr>
+                        ) : filteredUsers.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="py-8 text-center text-slate-400 text-xs">
+                              Tidak ada pengguna yang terdaftar atau cocok dengan pencarian.
+                            </td>
+                          </tr>
+                        ) : (
+                        filteredUsers.map((u) => (
                           <tr key={u.id} className="hover:bg-slate-50/50">
                             <td className="py-3 px-4">
-                              <div className="font-bold text-slate-900">
-                                {u.name}
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-bold text-slate-900">
+                                  {u.name}
+                                </span>
+                                {u.role === "ADMIN" && (
+                                  <span className="bg-indigo-100 text-indigo-700 text-[9px] font-bold px-1.5 py-0.5 rounded uppercase">
+                                    ADMIN
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[10px] text-slate-400">
                                 {u.email}
@@ -1119,7 +1515,8 @@ export default function AdminDashboardPage({
                               </div>
                             </td>
                           </tr>
-                        ))}
+                        ))
+                        )}
                       </tbody>
                     </table>
                   </div>

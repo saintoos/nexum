@@ -175,6 +175,19 @@ const deleteFinancialAnalysis = async (req, res, next) => {
   }
 };
 
+const getFinancialConfig = async (req, res, next) => {
+  try {
+    const config = await financialService.getActiveFinancialConfig();
+    res.status(200).json({
+      success: true,
+      message: "Konfigurasi aturan rasio SAK EMKM berhasil diambil.",
+      data: config,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   uploadFinancialReport,
   financialAnalysis,
@@ -182,4 +195,5 @@ module.exports = {
   getFinancialPeriods,
   downloadTemplate,
   deleteFinancialAnalysis,
+  getFinancialConfig,
 };

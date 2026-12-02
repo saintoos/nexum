@@ -299,8 +299,91 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
   ]);
   const [isCompareSaved, setIsCompareSaved] = useState(false);
 
-  // Bobot SAW Tunggal: Biaya Sewa 30%, Kompetitor 25%, Aksesibilitas 20%, Potensi Pasar 25%
+  // Konfigurasi Bobot SAW Aktif (Sinkron dari Pengaturan Admin via Backend & localStorage)
+  const [activeSawConfig, setActiveSawConfig] = useState(() => {
+    try {
+      const saved = localStorage.getItem("nexum_saw_config");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed?.weights) {
+          return {
+            weights: parsed.weights,
+            threshold: Number(parsed.threshold ?? 65.0),
+          };
+        }
+      }
+    } catch (_) {}
+    return {
+      weights: {
+        rentCost: 0.3,
+        competitorCount: 0.25,
+        accessibility: 0.2,
+        marketPotential: 0.25,
+      },
+      threshold: 65.0,
+    };
+  });
+
+  useEffect(() => {
+    const syncSawConfig = async () => {
+      try {
+        const token =
+          localStorage.getItem("token") ||
+          sessionStorage.getItem("token") ||
+          localStorage.getItem("nexum_token") ||
+          "";
+        const headers = {};
+        if (token) headers["Authorization"] = `Bearer ${token}`;
+
+        let res;
+        try {
+          res = await fetch("/api/location/config", { headers });
+        } catch (_) {
+          res = await fetch("http://localhost:5000/api/location/config", { headers }).catch(() => null);
+        }
+
+        if (res && res.ok) {
+          const json = await res.json();
+          const params = json.data?.parameters;
+          if (params?.weights) {
+            const nextCfg = {
+              weights: params.weights,
+              threshold: Number(params.threshold ?? 65.0),
+            };
+            setActiveSawConfig(nextCfg);
+            localStorage.setItem("nexum_saw_config", JSON.stringify(nextCfg));
+          }
+        }
+      } catch (_) {}
+    };
+
+    syncSawConfig();
+
+    const handleStorage = (e) => {
+      if (e.key === "nexum_saw_config" && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          if (parsed?.weights) {
+            setActiveSawConfig({
+              weights: parsed.weights,
+              threshold: Number(parsed.threshold ?? 65.0),
+            });
+          }
+        } catch (_) {}
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, []);
+
+  // Bobot SAW Tunggal (Dinamis mengikuti Konfigurasi Admin)
   const calculateSaw = () => {
+    const wRent = Number(activeSawConfig.weights?.rentCost ?? 0.3);
+    const wComp = Number(activeSawConfig.weights?.competitorCount ?? 0.25);
+    const wAccess = Number(activeSawConfig.weights?.accessibility ?? 0.2);
+    const wMarket = Number(activeSawConfig.weights?.marketPotential ?? 0.25);
+    const thresholdVal = Number(activeSawConfig.threshold ?? 65.0);
+
     // Normalisasi Biaya Sewa (Cost attribute)
     const costVal = parseFloat(rentCost) || 4500000;
     const r1 = Math.min(1.0, Math.max(0.2, (3000000 / costVal) * 1.2));
@@ -317,7 +400,7 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
     const r4 = (parseInt(marketPotential, 10) || 3) / 5;
 
     // Nilai Preferensi Vi = (w1*r1 + w2*r2 + w3*r3 + w4*r4) * 100
-    const score = (r1 * 0.3 + r2 * 0.25 + r3 * 0.2 + r4 * 0.25) * 100;
+    const score = (r1 * wRent + r2 * wComp + r3 * wAccess + r4 * wMarket) * 100;
     const roundedScore = Math.round(score * 10) / 10;
 
     return {
@@ -326,7 +409,7 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
       r2: Math.round(r2 * 100) / 100,
       r3: Math.round(r3 * 100) / 100,
       r4: Math.round(r4 * 100) / 100,
-      isFeasible: roundedScore >= 65.0,
+      isFeasible: roundedScore >= thresholdVal,
     };
   };
 
@@ -349,10 +432,11 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
     const maxAccess = Math.max(...parsed.map((p) => p.accessVal));
     const maxMarket = Math.max(...parsed.map((p) => p.marketVal));
 
-    const wRent = 0.3;
-    const wComp = 0.25;
-    const wAccess = 0.2;
-    const wMarket = 0.25;
+    const wRent = Number(activeSawConfig.weights?.rentCost ?? 0.3);
+    const wComp = Number(activeSawConfig.weights?.competitorCount ?? 0.25);
+    const wAccess = Number(activeSawConfig.weights?.accessibility ?? 0.2);
+    const wMarket = Number(activeSawConfig.weights?.marketPotential ?? 0.25);
+    const thresholdVal = Number(activeSawConfig.threshold ?? 65.0);
 
     const evaluated = parsed.map((item) => {
       // Normalisasi Cost: Min / Nilai
@@ -375,7 +459,7 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
         rAccess: Math.round(rAccess * 100) / 100,
         rMarket: Math.round(rMarket * 100) / 100,
         score: finalScore,
-        isFeasible: finalScore >= 65.0,
+        isFeasible: finalScore >= thresholdVal,
       };
     });
 
@@ -1048,7 +1132,7 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
                         <span className="text-xs text-slate-400 font-bold">/ 100</span>
                       </div>
                       <div className="text-[11px] text-slate-500 mt-1">
-                        Ambang batas kelayakan sistem: &ge; 65.0
+                        Ambang batas kelayakan sistem: &ge; {Number(activeSawConfig.threshold ?? 65.0).toFixed(1)}
                       </div>
                     </div>
 
@@ -1059,7 +1143,7 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
                       <div className="text-xs font-bold text-[#0A2540] mt-0.5">
                         {sawResult.score >= 75
                           ? "Sangat Prioritas"
-                          : sawResult.score >= 65
+                          : sawResult.score >= Number(activeSawConfig.threshold ?? 65.0)
                           ? "Layak Dipertimbangkan"
                           : "Cari Alternatif Lain"}
                       </div>
@@ -1076,7 +1160,7 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
                     <div>
                       <div className="flex justify-between items-center text-xs mb-1">
                         <span className="text-slate-600">
-                          Biaya Sewa (Cost - 30%)
+                          Biaya Sewa (Cost - {(Number(activeSawConfig.weights?.rentCost ?? 0.3) * 100).toFixed(0)}%)
                         </span>
                         <span className="text-[11px] font-medium text-slate-600">
                           {sawResult.r1.toFixed(2)} / 1.00
@@ -1094,7 +1178,7 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
                     <div>
                       <div className="flex justify-between items-center text-xs mb-1">
                         <span className="text-slate-600">
-                          Kepadatan Kompetitor (Cost - 25%)
+                          Kepadatan Kompetitor (Cost - {(Number(activeSawConfig.weights?.competitorCount ?? 0.25) * 100).toFixed(0)}%)
                         </span>
                         <span className="text-[11px] font-medium text-slate-600">
                           {sawResult.r2.toFixed(2)} / 1.00
@@ -1112,7 +1196,7 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
                     <div>
                       <div className="flex justify-between items-center text-xs mb-1">
                         <span className="text-slate-600">
-                          Aksesibilitas & Parkir (Benefit - 20%)
+                          Aksesibilitas & Parkir (Benefit - {(Number(activeSawConfig.weights?.accessibility ?? 0.2) * 100).toFixed(0)}%)
                         </span>
                         <span className="text-[11px] font-medium text-slate-600">
                           {sawResult.r3.toFixed(2)} / 1.00
@@ -1131,7 +1215,7 @@ export default function LocationPredictionPage({ onLogout, onNavigate }) {
                       <div className="flex justify-between items-center text-xs mb-1">
                         <div className="flex items-center gap-1.5">
                           <span className="text-slate-700 font-semibold">
-                            Potensi Pasar & Kepadatan Penduduk (Benefit - 25%)
+                            Potensi Pasar & Kepadatan Penduduk (Benefit - {(Number(activeSawConfig.weights?.marketPotential ?? 0.25) * 100).toFixed(0)}%)
                           </span>
                           <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.2 rounded border border-blue-100">
                             {activeDensity.density.toLocaleString("id-ID")} {activeDensity.unit}

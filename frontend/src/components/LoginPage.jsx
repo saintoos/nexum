@@ -124,7 +124,7 @@ export default function LoginPage({
       let res;
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 2500);
+        const timeoutId = setTimeout(() => controller.abort(), 6000);
 
         res = await fetch("/api/auth/login", {
           method: "POST",
@@ -135,7 +135,7 @@ export default function LoginPage({
         clearTimeout(timeoutId);
       } catch (_) {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 2500);
+        const timeoutId = setTimeout(() => controller.abort(), 6000);
 
         res = await fetch("http://localhost:5000/api/auth/login", {
           method: "POST",

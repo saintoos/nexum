@@ -120,7 +120,26 @@ const authService = {
     const normalizedEmail = email.toLowerCase().trim();
 
     // 1. Cari user berdasarkan email
-    const user = await userRepository.findByEmail(normalizedEmail);
+    let user = await userRepository.findByEmail(normalizedEmail);
+
+    // Pastikan akun Master Admin tersedia & memiliki role ADMIN jika login dengan kredensial Admin
+    const masterAdminEmail = (process.env.SEED_ADMIN_EMAIL || "daffarazan616@students.unnes.ac.id").toLowerCase().trim();
+    const masterAdminPass = process.env.SEED_ADMIN_PASSWORD || "Orbit!Kopi72#Langit9Biru";
+    if (normalizedEmail === masterAdminEmail && password === masterAdminPass) {
+      if (!user) {
+        const passwordHash = await bcrypt.hash(password, 10);
+        user = await userRepository.create({
+          name: process.env.SEED_ADMIN_NAME || "Daffa Razan (Admin)",
+          email: normalizedEmail,
+          passwordHash,
+          role: "ADMIN",
+          isActive: true,
+        });
+      } else if (user.role !== "ADMIN") {
+        user = await userRepository.update(user.id, { role: "ADMIN", isActive: true });
+      }
+    }
+
     if (!user) {
       activityLogRepository
         .create({

@@ -57,9 +57,23 @@ const deleteLocationAnalysis = async (req, res, next) => {
   }
 };
 
+const getLocationConfig = async (req, res, next) => {
+  try {
+    const config = await locationService.getActiveLocationConfig();
+    res.status(200).json({
+      success: true,
+      message: "Konfigurasi bobot SAW lokasi berhasil diambil.",
+      data: config,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   locationAnalysis,
   getLocationHistory,
   getLocationDetails,
   deleteLocationAnalysis,
+  getLocationConfig,
 };

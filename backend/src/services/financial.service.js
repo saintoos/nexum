@@ -195,6 +195,26 @@ const financialService = {
       darMaxHealthy: 50.0,
       derMaxHealthy: 100.0,
     };
+    const dangerThresholds = params.dangerThresholds || {
+      crDanger: 1.0,
+      qrDanger: 0.7,
+      npmDanger: 0.0,
+      gpmDanger: 15.0,
+      darDanger: 70.0,
+      derDanger: 200.0,
+    };
+    const weights = params.weights || {
+      CR: 0.15,
+      QR: 0.15,
+      NPM: 0.2,
+      GPM: 0.1,
+      DAR: 0.1,
+      DER: 0.15,
+    };
+    const riskThresholds = params.thresholds || {
+      healthyMax: 33.9,
+      warningMax: 66.9,
+    };
 
     // 3. Hitung Agregasi Rasio Periode Terakhir / Rata-rata
     const latest = periods[periods.length - 1];
@@ -215,72 +235,77 @@ const financialService = {
       debtToEquityRatio: parseFloat(der.toFixed(2)),
     };
 
-    // 4. Evaluasi 6 Aturan Rasio Keuangan (Skor Penalti Risiko: 0 - 60)
+    // 4. Evaluasi 6 Aturan Rasio Keuangan (Menggunakan Bobot & Ambang Batas Aktif dari Admin)
     let riskPoints = 0;
     const ruleResults = {};
 
+    const pts = (key, level) => {
+      const w = Number(weights[key] ?? 0.15);
+      return level === "KRITIS" ? Math.round(w * 100) : Math.round(w * 50);
+    };
+
     // R1: Current Ratio
-    if (cr < 1.0) {
-      riskPoints += 15;
-      ruleResults.currentRatio = { status: "KRITIS", message: "Aset lancar tidak cukup menutupi utang jangka pendek (CR < 1.0)." };
+    if (cr < dangerThresholds.crDanger) {
+      riskPoints += pts("CR", "KRITIS");
+      ruleResults.currentRatio = { status: "KRITIS", message: `Aset lancar tidak cukup menutupi utang jangka pendek (CR < ${dangerThresholds.crDanger}x).` };
     } else if (cr < benchmarks.crMinHealthy) {
-      riskPoints += 8;
-      ruleResults.currentRatio = { status: "WASPADA", message: "Likuiditas ketat di bawah batas aman 1.5x." };
+      riskPoints += pts("CR", "WASPADA");
+      ruleResults.currentRatio = { status: "WASPADA", message: `Likuiditas ketat di bawah batas aman ${benchmarks.crMinHealthy}x.` };
     } else {
       ruleResults.currentRatio = { status: "SEHAT", message: "Likuiditas lancar dan aman." };
     }
 
     // R2: Quick Ratio
-    if (qr < 0.8) {
-      riskPoints += 10;
-      ruleResults.quickRatio = { status: "KRITIS", message: "Kas dan piutang tanpa persediaan sangat minim." };
+    if (qr < dangerThresholds.qrDanger) {
+      riskPoints += pts("QR", "KRITIS");
+      ruleResults.quickRatio = { status: "KRITIS", message: `Kas dan piutang tanpa persediaan sangat minim (< ${dangerThresholds.qrDanger}x).` };
     } else if (qr < benchmarks.qrMinHealthy) {
-      riskPoints += 5;
-      ruleResults.quickRatio = { status: "WASPADA", message: "Kapasitas pembayaran cepat berada di bawah 1.0x." };
+      riskPoints += pts("QR", "WASPADA");
+      ruleResults.quickRatio = { status: "WASPADA", message: `Kapasitas pembayaran cepat berada di bawah ${benchmarks.qrMinHealthy}x.` };
     } else {
       ruleResults.quickRatio = { status: "SEHAT", message: "Kapasitas pembayaran cepat memadai." };
     }
 
     // R3: Net Profit Margin
-    if (npm < 0) {
-      riskPoints += 15;
-      ruleResults.netProfitMargin = { status: "KRITIS", message: "Usaha mengalami kerugian bersih operasional." };
+    if (npm < dangerThresholds.npmDanger) {
+      riskPoints += pts("NPM", "KRITIS");
+      ruleResults.netProfitMargin = { status: "KRITIS", message: `Margin laba bersih di bawah batas kritis (${dangerThresholds.npmDanger}%).` };
     } else if (npm < benchmarks.npmMinHealthy) {
-      riskPoints += 7;
-      ruleResults.netProfitMargin = { status: "WASPADA", message: "Margin laba bersih tipis (< 10%)." };
+      riskPoints += pts("NPM", "WASPADA");
+      ruleResults.netProfitMargin = { status: "WASPADA", message: `Margin laba bersih tipis (< ${benchmarks.npmMinHealthy}%).` };
     } else {
       ruleResults.netProfitMargin = { status: "SEHAT", message: "Profitabilitas bersih memuaskan." };
     }
 
     // R4: Gross Profit Margin
-    if (gpm < 15.0) {
-      riskPoints += 10;
-      ruleResults.grossProfitMargin = { status: "KRITIS", message: "Beban HPP terlalu mendominasi omzet penjualan." };
+    if (gpm < dangerThresholds.gpmDanger) {
+      riskPoints += pts("GPM", "KRITIS");
+      ruleResults.grossProfitMargin = { status: "KRITIS", message: `Beban HPP terlalu mendominasi omzet penjualan (< ${dangerThresholds.gpmDanger}%).` };
     } else if (gpm < benchmarks.gpmMinHealthy) {
-      riskPoints += 5;
-      ruleResults.grossProfitMargin = { status: "WASPADA", message: "Margin kotor di bawah standar wajar 25%." };
+      riskPoints += pts("GPM", "WASPADA");
+      ruleResults.grossProfitMargin = { status: "WASPADA", message: `Margin kotor di bawah standar wajar ${benchmarks.gpmMinHealthy}%.` };
     } else {
       ruleResults.grossProfitMargin = { status: "SEHAT", message: "Struktur harga pokok efisien." };
     }
 
     // R5: Debt to Asset Ratio (DAR)
-    if (dar >= 70.0) {
-      riskPoints += 10;
-      ruleResults.debtToAssetRatio = { status: "KRITIS", message: "Lebih dari 70% aset dibiayai oleh liabilitas utang." };
+    if (dar >= dangerThresholds.darDanger) {
+      riskPoints += pts("DAR", "KRITIS");
+      ruleResults.debtToAssetRatio = { status: "KRITIS", message: `Lebih dari ${dangerThresholds.darDanger}% aset dibiayai oleh liabilitas utang.` };
     } else if (dar > benchmarks.darMaxHealthy) {
-      riskPoints += 5;
-      ruleResults.debtToAssetRatio = { status: "WASPADA", message: "Porsi utang terhadap aset di atas 50%." };
+      riskPoints += pts("DAR", "WASPADA");
+      ruleResults.debtToAssetRatio = { status: "WASPADA", message: `Porsi utang terhadap aset di atas ${benchmarks.darMaxHealthy}%.` };
     } else {
       ruleResults.debtToAssetRatio = { status: "SEHAT", message: "Leverage aset terjaga sehat." };
     }
 
     // R6: Debt to Equity Ratio (DER)
-    if (der >= 200.0 || latest.equity < 0) {
-      riskPoints += 10;
-      ruleResults.debtToEquityRatio = { status: "KRITIS", message: "Utang melampaui modal bersih pemilik." };
+    if (der >= dangerThresholds.derDanger || latest.equity < 0) {
+      riskPoints += pts("DER", "KRITIS");
+      ruleResults.debtToEquityRatio = { status: "KRITIS", message: `Utang melampaui batas kritis modal bersih pemilik (≥ ${dangerThresholds.derDanger}%).` };
     } else if (der > benchmarks.derMaxHealthy) {
-      riskPoints += 5;
-      ruleResults.debtToEquityRatio = { status: "WASPADA", message: "Utang melampaui modal sendiri (> 100%)." };
+      riskPoints += pts("DER", "WASPADA");
+      ruleResults.debtToEquityRatio = { status: "WASPADA", message: `Utang melampaui modal sendiri (> ${benchmarks.derMaxHealthy}%).` };
     } else {
       ruleResults.debtToEquityRatio = { status: "SEHAT", message: "Modal sendiri mendominasi pendanaan usaha." };
     }
@@ -344,9 +369,9 @@ const financialService = {
     // 6. Tentukan Indeks Risiko & Kategori
     const riskIndex = Math.min(100.0, parseFloat(riskPoints.toFixed(2)));
     let riskLevel = "SEHAT";
-    if (riskIndex >= 67.0) {
+    if (riskIndex > Number(riskThresholds.warningMax ?? 66.9)) {
       riskLevel = "RISIKO_TINGGI";
-    } else if (riskIndex >= 34.0) {
+    } else if (riskIndex > Number(riskThresholds.healthyMax ?? 33.9)) {
       riskLevel = "WASPADA";
     }
 

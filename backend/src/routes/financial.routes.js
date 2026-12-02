@@ -21,6 +21,12 @@ router.post("/upload", uploadLimiter, handleUploadExcel, financialController.upl
 router.post("/analysis", analysisLimiter, financialController.financialAnalysis);
 
 /**
+ * Endpoint Konfigurasi Aturan Rasio Finansial Aktif
+ * GET /api/financial/config
+ */
+router.get("/config", financialController.getFinancialConfig);
+
+/**
  * Endpoint Riwayat Analisis Keuangan
  * GET /api/financial/history
  */

@@ -206,8 +206,42 @@ function parseClientExcel(arrayBuffer) {
 /**
  * Kalkulasi Rasio & Aturan Evaluasi Risiko SAK EMKM di sisi klien
  */
-function evaluateClientRisk(periods, fileName = "laporan_keuangan.xlsx") {
+function evaluateClientRisk(periods, fileName = "laporan_keuangan.xlsx", customConfig = null) {
   if (!periods || periods.length === 0) return null;
+
+  const benchmarks = customConfig?.benchmarks || {
+    crMinHealthy: 1.5,
+    qrMinHealthy: 1.0,
+    npmMinHealthy: 10.0,
+    gpmMinHealthy: 25.0,
+    darMaxHealthy: 50.0,
+    derMaxHealthy: 100.0,
+  };
+  const dangerThresholds = customConfig?.dangerThresholds || {
+    crDanger: 1.0,
+    qrDanger: 0.7,
+    npmDanger: 0.0,
+    gpmDanger: 15.0,
+    darDanger: 70.0,
+    derDanger: 200.0,
+  };
+  const weights = customConfig?.weights || {
+    CR: 0.15,
+    QR: 0.15,
+    NPM: 0.2,
+    GPM: 0.1,
+    DAR: 0.1,
+    DER: 0.15,
+  };
+  const riskThresholds = customConfig?.thresholds || {
+    healthyMax: 33.9,
+    warningMax: 66.9,
+  };
+
+  const pts = (key, level) => {
+    const w = Number(weights[key] ?? 0.15);
+    return level === "KRITIS" ? Math.round(w * 100) : Math.round(w * 50);
+  };
 
   const latest = periods[periods.length - 1];
   const cr = latest.currentLiabilities > 0 ? latest.currentAssets / latest.currentLiabilities : 2.5;
@@ -236,67 +270,67 @@ function evaluateClientRisk(periods, fileName = "laporan_keuangan.xlsx") {
   const ruleResults = {};
 
   // R1: Current Ratio
-  if (cr < 1.0) {
-    riskPoints += 15;
-    ruleResults.currentRatio = { status: "KRITIS", message: "Aset lancar tidak cukup menutupi utang jangka pendek (CR < 1.0)." };
-  } else if (cr < 1.5) {
-    riskPoints += 8;
-    ruleResults.currentRatio = { status: "WASPADA", message: "Likuiditas ketat di bawah batas aman 1.5x." };
+  if (cr < dangerThresholds.crDanger) {
+    riskPoints += pts("CR", "KRITIS");
+    ruleResults.currentRatio = { status: "KRITIS", message: `Aset lancar tidak cukup menutupi utang jangka pendek (CR < ${dangerThresholds.crDanger}x).` };
+  } else if (cr < benchmarks.crMinHealthy) {
+    riskPoints += pts("CR", "WASPADA");
+    ruleResults.currentRatio = { status: "WASPADA", message: `Likuiditas ketat di bawah batas aman ${benchmarks.crMinHealthy}x.` };
   } else {
-    ruleResults.currentRatio = { status: "SEHAT", message: "Likuiditas lancar dan aman (≥ 1.5x)." };
+    ruleResults.currentRatio = { status: "SEHAT", message: `Likuiditas lancar dan aman (≥ ${benchmarks.crMinHealthy}x).` };
   }
 
   // R2: Quick Ratio
-  if (qr < 0.8) {
-    riskPoints += 10;
-    ruleResults.quickRatio = { status: "KRITIS", message: "Kas dan piutang tanpa persediaan sangat minim." };
-  } else if (qr < 1.0) {
-    riskPoints += 5;
-    ruleResults.quickRatio = { status: "WASPADA", message: "Kapasitas pembayaran cepat berada di bawah 1.0x." };
+  if (qr < dangerThresholds.qrDanger) {
+    riskPoints += pts("QR", "KRITIS");
+    ruleResults.quickRatio = { status: "KRITIS", message: `Kas dan piutang tanpa persediaan sangat minim (< ${dangerThresholds.qrDanger}x).` };
+  } else if (qr < benchmarks.qrMinHealthy) {
+    riskPoints += pts("QR", "WASPADA");
+    ruleResults.quickRatio = { status: "WASPADA", message: `Kapasitas pembayaran cepat berada di bawah ${benchmarks.qrMinHealthy}x.` };
   } else {
     ruleResults.quickRatio = { status: "SEHAT", message: "Kapasitas pembayaran cepat memadai." };
   }
 
   // R3: Net Profit Margin
-  if (npm < 0) {
-    riskPoints += 15;
-    ruleResults.netProfitMargin = { status: "KRITIS", message: "Usaha mengalami kerugian bersih operasional." };
-  } else if (npm < 10.0) {
-    riskPoints += 7;
-    ruleResults.netProfitMargin = { status: "WASPADA", message: "Margin laba bersih tipis (< 10%)." };
+  if (npm < dangerThresholds.npmDanger) {
+    riskPoints += pts("NPM", "KRITIS");
+    ruleResults.netProfitMargin = { status: "KRITIS", message: `Margin laba bersih di bawah batas kritis (${dangerThresholds.npmDanger}%).` };
+  } else if (npm < benchmarks.npmMinHealthy) {
+    riskPoints += pts("NPM", "WASPADA");
+    ruleResults.netProfitMargin = { status: "WASPADA", message: `Margin laba bersih tipis (< ${benchmarks.npmMinHealthy}%).` };
   } else {
     ruleResults.netProfitMargin = { status: "SEHAT", message: "Profitabilitas bersih memuaskan." };
   }
 
   // R4: Gross Profit Margin
-  if (gpm < 15.0) {
-    riskPoints += 10;
-    ruleResults.grossProfitMargin = { status: "KRITIS", message: "Beban HPP terlalu mendominasi omzet penjualan." };
-  } else if (gpm < 25.0) {
-    riskPoints += 5;
-    ruleResults.grossProfitMargin = { status: "WASPADA", message: "Margin kotor di bawah standar wajar 25%." };
+  if (gpm < dangerThresholds.gpmDanger) {
+    riskPoints += pts("GPM", "KRITIS");
+    ruleResults.grossProfitMargin = { status: "KRITIS", message: `Beban HPP terlalu mendominasi omzet penjualan (< ${dangerThresholds.gpmDanger}%).` };
+  } else if (gpm < benchmarks.gpmMinHealthy) {
+    riskPoints += pts("GPM", "WASPADA");
+    ruleResults.grossProfitMargin = { status: "WASPADA", message: `Margin kotor di bawah standar wajar ${benchmarks.gpmMinHealthy}%.` };
   } else {
     ruleResults.grossProfitMargin = { status: "SEHAT", message: "Struktur harga pokok efisien." };
   }
 
   // R5: Debt to Asset Ratio (DAR)
-  if (dar >= 70.0) {
-    riskPoints += 10;
-    ruleResults.debtToAssetRatio = { status: "KRITIS", message: "Lebih dari 70% aset dibiayai oleh liabilitas utang." };
-  } else if (dar > 50.0) {
-    riskPoints += 5;
-    ruleResults.debtToAssetRatio = { status: "WASPADA", message: "Porsi utang terhadap aset di atas 50%." };
+  if (dar >= dangerThresholds.darDanger) {
+    riskPoints += pts("DAR", "KRITIS");
+    ruleResults.debtToAssetRatio = { status: "KRITIS", message: `Lebih dari ${dangerThresholds.darDanger}% aset dibiayai oleh liabilitas utang.` };
+  } else if (dar > benchmarks.darMaxHealthy) {
+    riskPoints += pts("DAR", "WASPADA");
+    ruleResults.debtToAssetRatio = { status: "WASPADA", message: `Porsi utang terhadap aset di atas ${benchmarks.darMaxHealthy}%.` };
   } else {
     ruleResults.debtToAssetRatio = { status: "SEHAT", message: "Leverage aset terjaga sehat." };
   }
 
   // R6: Debt to Equity Ratio (DER)
-  if (der >= 200.0 || latest.equity < 0) {
-    riskPoints += 10;
-    ruleResults.debtToEquityRatio = { status: "KRITIS", message: "Utang melampaui modal bersih pemilik." };
-  } else if (der > 100.0) {
-    riskPoints += 5;
-    ruleResults.debtToEquityRatio = { status: "WASPADA", message: "Utang melampaui modal sendiri (> 100%)." };
+  if (der >= dangerThresholds.derDanger || latest.equity < 0) {
+    riskPoints += pts("DER", "KRITIS");
+    ruleResults.debtToEquityRatio = { status: "KRITIS", message: `Utang melampaui batas kritis modal bersih pemilik (≥ ${dangerThresholds.derDanger}%).` };
+  } else if (der > benchmarks.derMaxHealthy) {
+    riskPoints += pts("DER", "WASPADA");
+    ruleResults.debtToEquityRatio = { status: "WASPADA", message: `Utang melampaui modal sendiri (> ${benchmarks.derMaxHealthy}%).` };
   } else {
     ruleResults.debtToEquityRatio = { status: "SEHAT", message: "Modal sendiri mendominasi pendanaan usaha." };
   }
@@ -353,9 +387,9 @@ function evaluateClientRisk(periods, fileName = "laporan_keuangan.xlsx") {
 
   const riskIndex = Math.min(100.0, parseFloat(riskPoints.toFixed(1)));
   let riskLevel = "SEHAT";
-  if (riskIndex >= 67.0) {
+  if (riskIndex > Number(riskThresholds.warningMax ?? 66.9)) {
     riskLevel = "RISIKO_TINGGI";
-  } else if (riskIndex >= 34.0) {
+  } else if (riskIndex > Number(riskThresholds.healthyMax ?? 33.9)) {
     riskLevel = "WASPADA";
   }
 
@@ -398,6 +432,82 @@ export default function FinancialRiskPage({ onLogout, onNavigate }) {
     cashFlowHealth: "",
     tacticalPriorities: [],
   });
+
+  // State Konfigurasi Aturan Rasio Aktif (Sinkron dari Pengaturan Admin via Backend & localStorage)
+  const [activeFinancialConfig, setActiveFinancialConfig] = useState(() => {
+    try {
+      const saved = localStorage.getItem("nexum_financial_config");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed?.benchmarks) return parsed;
+      }
+    } catch (_) {}
+    return {
+      benchmarks: {
+        crMinHealthy: 1.5,
+        qrMinHealthy: 1.0,
+        npmMinHealthy: 10.0,
+        gpmMinHealthy: 25.0,
+        darMaxHealthy: 50.0,
+        derMaxHealthy: 100.0,
+      },
+      dangerThresholds: {
+        crDanger: 1.0,
+        qrDanger: 0.7,
+        npmDanger: 0.0,
+        gpmDanger: 15.0,
+        darDanger: 70.0,
+        derDanger: 200.0,
+      },
+      weights: { CR: 0.15, QR: 0.15, NPM: 0.2, GPM: 0.1, DAR: 0.1, DER: 0.15 },
+      thresholds: { healthyMax: 33.9, warningMax: 66.9 },
+    };
+  });
+
+  useEffect(() => {
+    const syncFinancialConfig = async () => {
+      try {
+        const token = getAuthToken();
+        const headers = {};
+        if (token) headers["Authorization"] = `Bearer ${token}`;
+
+        let res;
+        try {
+          res = await fetch("/api/financial/config", { headers });
+        } catch (_) {
+          res = await fetch("http://localhost:5000/api/financial/config", { headers }).catch(() => null);
+        }
+
+        if (res && res.ok) {
+          const json = await res.json();
+          const params = json.data?.parameters;
+          if (params?.benchmarks) {
+            const nextCfg = {
+              benchmarks: params.benchmarks,
+              dangerThresholds: params.dangerThresholds || activeFinancialConfig.dangerThresholds,
+              weights: params.weights || activeFinancialConfig.weights,
+              thresholds: params.thresholds || activeFinancialConfig.thresholds,
+            };
+            setActiveFinancialConfig(nextCfg);
+            localStorage.setItem("nexum_financial_config", JSON.stringify(nextCfg));
+          }
+        }
+      } catch (_) {}
+    };
+
+    syncFinancialConfig();
+
+    const handleStorage = (e) => {
+      if (e.key === "nexum_financial_config" && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          if (parsed?.benchmarks) setActiveFinancialConfig(parsed);
+        } catch (_) {}
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, []);
 
   // State untuk Simulator Margin
   const [isSimulatorOpen, setIsSimulatorOpen] = useState(false);
@@ -761,7 +871,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
       try {
         const arrayBuffer = await file.arrayBuffer();
         clientPeriods = parseClientExcel(arrayBuffer);
-        clientAnalysis = evaluateClientRisk(clientPeriods, file.name);
+        clientAnalysis = evaluateClientRisk(clientPeriods, file.name, activeFinancialConfig);
       } catch (parseErr) {
         console.warn("Gagal memproses berkas Excel di sisi klien:", parseErr);
         throw new Error(
@@ -1426,7 +1536,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
                           CURRENT RATIO (LIKUIDITAS)
                         </span>
                         <span className="bg-blue-50 text-blue-700 text-[10px] font-bold px-1.5 py-0.5 rounded">
-                          Bobot 15%
+                          Bobot {((activeFinancialConfig.weights?.CR ?? 0.15) * 100).toFixed(0)}%
                         </span>
                       </div>
                       <div className="flex items-center gap-2 mt-1">
@@ -1446,20 +1556,20 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
                         </span>
                       </div>
                       <div className="text-[11px] font-semibold text-slate-700 mt-1">
-                        {Number(ratios.currentRatio) < 1.0
-                          ? "❌ Defisit Likuiditas (< 1.0x)"
-                          : Number(ratios.currentRatio) < 1.5
-                          ? "⚠️ Mendekati Batas Aman (1.0x - 1.5x)"
-                          : "✅ Likuiditas Aman (≥ 1.5x)"}
+                        {Number(ratios.currentRatio) < Number(activeFinancialConfig.dangerThresholds?.crDanger ?? 1.0)
+                          ? `❌ Defisit Likuiditas (< ${Number(activeFinancialConfig.dangerThresholds?.crDanger ?? 1.0).toFixed(1)}x)`
+                          : Number(ratios.currentRatio) < Number(activeFinancialConfig.benchmarks?.crMinHealthy ?? 1.5)
+                          ? `⚠️ Mendekati Batas Aman (${Number(activeFinancialConfig.dangerThresholds?.crDanger ?? 1.0).toFixed(1)}x - ${Number(activeFinancialConfig.benchmarks?.crMinHealthy ?? 1.5).toFixed(1)}x)`
+                          : `✅ Likuiditas Aman (≥ ${Number(activeFinancialConfig.benchmarks?.crMinHealthy ?? 1.5).toFixed(1)}x)`}
                       </div>
                     </div>
 
                     <div className="mt-4 pt-2 border-t border-slate-50 text-[11px] text-slate-500 leading-tight">
-                      <span className="font-semibold text-slate-700">Standar ≥ 1.50x.</span>{" "}
-                      {Number(ratios.currentRatio) < 1.0
+                      <span className="font-semibold text-slate-700">Standar ≥ {Number(activeFinancialConfig.benchmarks?.crMinHealthy ?? 1.5).toFixed(2)}x.</span>{" "}
+                      {Number(ratios.currentRatio) < Number(activeFinancialConfig.dangerThresholds?.crDanger ?? 1.0)
                         ? `Aset lancar (${formatIDR(latestPeriod?.currentAssets || 0)}) lebih kecil dari utang lancar (${formatIDR(latestPeriod?.currentLiabilities || 0)}), berpotensi gagal bayar tanpa restrukturisasi.`
-                        : Number(ratios.currentRatio) < 1.5
-                        ? `Aset lancar cukup untuk kewajiban jatuh tempo, namun disarankan mempertahankan cadangan kas likuid minimum 1.5x beban bulanan.`
+                        : Number(ratios.currentRatio) < Number(activeFinancialConfig.benchmarks?.crMinHealthy ?? 1.5)
+                        ? `Aset lancar cukup untuk kewajiban jatuh tempo, namun disarankan mempertahankan cadangan kas likuid minimum ${Number(activeFinancialConfig.benchmarks?.crMinHealthy ?? 1.5).toFixed(1)}x beban bulanan.`
                         : `Aset lancar (${formatIDR(latestPeriod?.currentAssets || 0)}) melampaui utang lancar (${formatIDR(latestPeriod?.currentLiabilities || 0)}) dengan bantalan likuiditas yang solid.`}
                     </div>
                   </div>
@@ -1472,7 +1582,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
                           NET PROFIT MARGIN
                         </span>
                         <span className="bg-red-50 text-red-700 text-[10px] font-bold px-1.5 py-0.5 rounded">
-                          Bobot 20%
+                          Bobot {((activeFinancialConfig.weights?.NPM ?? 0.2) * 100).toFixed(0)}%
                         </span>
                       </div>
                       <div className="flex items-center gap-2 mt-1">
@@ -1524,10 +1634,10 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
                       >
                         <AlertTriangle size={13} className="shrink-0 mt-0.5" />
                         <span>
-                          {Number(ratios.netProfitMargin) < 0
+                          {Number(ratios.netProfitMargin) < Number(activeFinancialConfig.dangerThresholds?.npmDanger ?? 0)
                             ? `Beban operasional & HPP melampaui pendapatan, menghasilkan defisit bersih ${Number(ratios.netProfitMargin).toFixed(1)}%. Butuh efisiensi biaya segera.`
-                            : Number(ratios.netProfitMargin) < 10
-                            ? `Margin laba bersih ${Number(ratios.netProfitMargin).toFixed(1)}% masih di bawah batas ideal SAK EMKM (10%). Disarankan optimasi harga atau efisiensi bahan.`
+                            : Number(ratios.netProfitMargin) < Number(activeFinancialConfig.benchmarks?.npmMinHealthy ?? 10)
+                            ? `Margin laba bersih ${Number(ratios.netProfitMargin).toFixed(1)}% masih di bawah batas ideal SAK EMKM (${Number(activeFinancialConfig.benchmarks?.npmMinHealthy ?? 10).toFixed(1)}%). Disarankan optimasi harga atau efisiensi bahan.`
                             : `Profitabilitas prima dengan margin laba bersih ${Number(ratios.netProfitMargin).toFixed(1)}% dari setiap rupiah omzet yang diperoleh.`}
                         </span>
                       </div>
@@ -1542,7 +1652,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
                           DEBT TO ASSET (LEVERAGE)
                         </span>
                         <span className="bg-blue-50 text-blue-700 text-[10px] font-bold px-1.5 py-0.5 rounded">
-                          Bobot 15%
+                          Bobot {((activeFinancialConfig.weights?.DAR ?? 0.1) * 100).toFixed(0)}%
                         </span>
                       </div>
                       <div className="flex items-center gap-2 mt-1">
@@ -1740,7 +1850,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
                               {ruleResults.currentRatio?.status || "SEHAT"}
                             </span>
                           </td>
-                          <td className="py-3 px-3 text-center text-slate-600 font-medium font-mono">≥ 1.50x</td>
+                          <td className="py-3 px-3 text-center text-slate-600 font-medium font-mono">≥ {Number(activeFinancialConfig.benchmarks?.crMinHealthy ?? 1.5).toFixed(2)}x</td>
                           <td className="py-3 px-3 text-[11px] text-slate-500 leading-snug">
                             {ruleResults.currentRatio?.message || "Cadangan kas dan aset likuid menutupi kewajiban jangka pendek."}
                           </td>
@@ -1768,7 +1878,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
                               {ruleResults.quickRatio?.status || "SEHAT"}
                             </span>
                           </td>
-                          <td className="py-3 px-3 text-center text-slate-600 font-medium font-mono">≥ 1.00x</td>
+                          <td className="py-3 px-3 text-center text-slate-600 font-medium font-mono">≥ {Number(activeFinancialConfig.benchmarks?.qrMinHealthy ?? 1.0).toFixed(2)}x</td>
                           <td className="py-3 px-3 text-[11px] text-slate-500 leading-snug">
                             {ruleResults.quickRatio?.message || "Kapasitas pembayaran darurat tanpa menunggu persediaan terjual."}
                           </td>
@@ -1801,7 +1911,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
                               {ruleResults.netProfitMargin?.status || "SEHAT"}
                             </span>
                           </td>
-                          <td className="py-3 px-3 text-center text-slate-600 font-medium font-mono">≥ 10.0%</td>
+                          <td className="py-3 px-3 text-center text-slate-600 font-medium font-mono">≥ {Number(activeFinancialConfig.benchmarks?.npmMinHealthy ?? 10.0).toFixed(1)}%</td>
                           <td className="py-3 px-3 text-[11px] text-slate-500 leading-snug">
                             {ruleResults.netProfitMargin?.message || "Efisiensi akhir omzet menghasilkan profit bersih."}
                           </td>
@@ -1829,7 +1939,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
                               {ruleResults.grossProfitMargin?.status || "SEHAT"}
                             </span>
                           </td>
-                          <td className="py-3 px-3 text-center text-slate-600 font-medium font-mono">≥ 25.0%</td>
+                          <td className="py-3 px-3 text-center text-slate-600 font-medium font-mono">≥ {Number(activeFinancialConfig.benchmarks?.gpmMinHealthy ?? 25.0).toFixed(1)}%</td>
                           <td className="py-3 px-3 text-[11px] text-slate-500 leading-snug">
                             {ruleResults.grossProfitMargin?.message || "Margin kotor untuk menutup beban operasional harian."}
                           </td>
@@ -1857,7 +1967,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
                               {ruleResults.debtToAssetRatio?.status || "SEHAT"}
                             </span>
                           </td>
-                          <td className="py-3 px-3 text-center text-slate-600 font-medium font-mono">≤ 50.0%</td>
+                          <td className="py-3 px-3 text-center text-slate-600 font-medium font-mono">≤ {Number(activeFinancialConfig.benchmarks?.darMaxHealthy ?? 50.0).toFixed(1)}%</td>
                           <td className="py-3 px-3 text-[11px] text-slate-500 leading-snug">
                             {ruleResults.debtToAssetRatio?.message || "Proporsi aset usaha yang dibiayai utang pihak ketiga."}
                           </td>
@@ -1885,7 +1995,7 @@ Jawab HANYA dalam format JSON valid tanpa tanda kutip markdown, contoh:
                               {ruleResults.debtToEquityRatio?.status || "SEHAT"}
                             </span>
                           </td>
-                          <td className="py-3 px-3 text-center text-slate-600 font-medium font-mono">≤ 100.0%</td>
+                          <td className="py-3 px-3 text-center text-slate-600 font-medium font-mono">≤ {Number(activeFinancialConfig.benchmarks?.derMaxHealthy ?? 100.0).toFixed(1)}%</td>
                           <td className="py-3 px-3 text-[11px] text-slate-500 leading-snug">
                             {ruleResults.debtToEquityRatio?.message || "Perbandingan antara dana pinjaman dengan ekuitas pemilik."}
                           </td>

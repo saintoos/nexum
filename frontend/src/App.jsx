@@ -7,7 +7,7 @@ import DashboardPage from "./components/DashboardPage";
 import BusinessProfilePage from "./components/BusinessProfilePage";
 import LocationPredictionPage from "./components/LocationPredictionPage";
 import FinancialRiskPage from "./components/FinancialRiskPage";
-import AiConsultingPage from "./components/AIConsultingPage";
+import AiConsultingPage from "./components/AiConsultingPage";
 import AnalysisHistoryPage from "./components/AnalysisHistoryPage";
 import LandingPage from "./components/LandingPage";
 import AdminDashboardPage from "./components/AdminDashboardPage";

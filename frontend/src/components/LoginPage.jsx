@@ -7,7 +7,6 @@ import {
   ArrowLeft,
   ShieldCheck,
   Store,
-  KeyRound,
 } from "lucide-react";
 
 export default function LoginPage({
@@ -15,8 +14,6 @@ export default function LoginPage({
   onLoginSuccess,
   onNavigateToLanding,
   onAdminLogin,
-  adminEmail = "daffarazan616@students.unnes.ac.id",
-  adminPassword = "Orbit!Kopi72#Langit9Biru",
 }) {
   const [loginRole, setLoginRole] = useState("umkm"); // 'umkm' | 'admin'
   const [email, setEmail] = useState("");
@@ -30,196 +27,83 @@ export default function LoginPage({
     e.preventDefault();
     setErrorMessage("");
 
-    if (!email || !password) {
+    const normalizedEmail = email.toLowerCase().trim();
+    if (!normalizedEmail || !password) {
       setErrorMessage("Silakan lengkapi email dan kata sandi Anda.");
       return;
     }
 
     setIsLoading(true);
 
-    const normalizedEmail = email.toLowerCase().trim();
-    const currentAdminEmail = (adminEmail || "daffarazan616@students.unnes.ac.id").toLowerCase().trim();
-    const currentAdminPassword = adminPassword || "Orbit!Kopi72#Langit9Biru";
-
-    // Fungsi helper fallback login lokal (demo & offline support)
-    const handleLocalFallback = () => {
-      // 1. Cek Admin
-      if (normalizedEmail === currentAdminEmail) {
-        if (password === currentAdminPassword) {
-          const mockAdmin = {
-            id: "admin-1",
-            name: "Daffa Razan (Admin)",
-            email: currentAdminEmail,
-            role: "ADMIN",
-          };
-          localStorage.setItem("token", "mock_admin_token_" + Date.now());
-          localStorage.setItem("nexum_token", "mock_admin_token_" + Date.now());
-          localStorage.setItem("user", JSON.stringify(mockAdmin));
-          setIsLoading(false);
-          if (onAdminLogin) return onAdminLogin();
-          return true;
-        } else {
-          setIsLoading(false);
-          setErrorMessage("Kata sandi Administrator salah. Silakan periksa kembali.");
-          return true;
-        }
-      }
-
-      // 2. Cek Akun UMKM Demo (Daffa Zen atau Siti Rahma)
-      const isKnownUmkm =
-        normalizedEmail === "daffazen1@gmail.com" ||
-        normalizedEmail === "siti@contoh.com";
-
-      if (isKnownUmkm) {
-        if (password === "Password123!" || password === currentAdminPassword) {
-          const isSiti = normalizedEmail === "siti@contoh.com";
-          const mockUser = {
-            id: isSiti ? "usr-siti" : "usr-daffa",
-            name: isSiti ? "Siti Rahma" : "Daffa Zen",
-            email: normalizedEmail,
-            role: "UMKM",
-            businessProfile: {
-              name: isSiti ? "Toko Sembako Siti" : "Warung Kopi Orbit",
-              sector: isSiti ? "Retail & Sembako" : "Makanan & Minuman",
-            },
-          };
-          localStorage.setItem("token", "mock_umkm_token_" + Date.now());
-          localStorage.setItem("nexum_token", "mock_umkm_token_" + Date.now());
-          localStorage.setItem("user", JSON.stringify(mockUser));
-          setIsLoading(false);
-          if (onLoginSuccess) return onLoginSuccess();
-          return true;
-        } else {
-          setIsLoading(false);
-          setErrorMessage("Kata sandi yang Anda masukkan salah. Silakan periksa kembali.");
-          return true;
-        }
-      }
-
-      // 3. Cek Akun Pengguna yang Baru Mendaftar di Browser
-      try {
-        const savedRegistered = JSON.parse(localStorage.getItem("nexum_registered_users") || "[]");
-        const found = savedRegistered.find((u) => u.email.toLowerCase() === normalizedEmail);
-        if (found) {
-          if (found.password === password) {
-            localStorage.setItem("token", "mock_token_" + Date.now());
-            localStorage.setItem("nexum_token", "mock_token_" + Date.now());
-            localStorage.setItem("user", JSON.stringify(found.user));
-            setIsLoading(false);
-            if (onLoginSuccess) return onLoginSuccess();
-            return true;
-          } else {
-            setIsLoading(false);
-            setErrorMessage("Kata sandi yang Anda masukkan salah. Silakan periksa kembali.");
-            return true;
-          }
-        }
-      } catch (_) {}
-
-      return false;
-    };
-
-    // Autentikasi Nyata ke Backend API (dengan Fallback Cerdas)
     try {
-      let res;
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 6000);
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
 
-        res = await fetch("/api/auth/login", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: normalizedEmail, password }),
-          signal: controller.signal,
-        });
-        clearTimeout(timeoutId);
-      } catch (_) {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 6000);
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: normalizedEmail,
+          password,
+          role: loginRole.toUpperCase(),
+          rememberMe,
+        }),
+        signal: controller.signal,
+      });
 
-        res = await fetch("http://localhost:5000/api/auth/login", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: normalizedEmail, password }),
-          signal: controller.signal,
-        }).catch(() => null);
-        clearTimeout(timeoutId);
-      }
+      clearTimeout(timeoutId);
 
-      if (res && res.ok) {
-        const resJson = await res.json();
-        const token = resJson.data?.token;
-        const user = resJson.data?.user;
+      const resJson = await res.json().catch(() => ({}));
 
-        if (token) {
-          localStorage.setItem("token", token);
-          localStorage.setItem("nexum_token", token);
-          if (user) localStorage.setItem("user", JSON.stringify(user));
-
-          setIsLoading(false);
-          if (user?.role === "ADMIN" || loginRole === "admin" || normalizedEmail === currentAdminEmail) {
-            if (onAdminLogin) return onAdminLogin();
-          }
-          if (onLoginSuccess) return onLoginSuccess();
-          return;
-        }
-      }
-
-      // Jika server backend merespon error atau akun tidak ditemukan di PostgreSQL, coba fallback lokal
-      if (handleLocalFallback()) {
-        return;
-      }
-
-      // Jika ada respon error dari server dan bukan akun demo
-      if (res) {
-        const errJson = await res.json().catch(() => ({}));
-        setIsLoading(false);
+      if (!res.ok) {
         const errMsg =
-          errJson.error ||
-          errJson.message ||
-          errJson.details?.[0]?.message ||
+          resJson.error ||
+          resJson.message ||
+          resJson.details?.[0]?.message ||
           "Email atau kata sandi tidak valid.";
         setErrorMessage(errMsg);
+        setIsLoading(false);
         return;
       }
-    } catch (apiErr) {
-      console.warn("Backend offline, beralih ke autentikasi demo:", apiErr);
-      if (handleLocalFallback()) {
+
+      const token = resJson.data?.token || resJson.token;
+      const user = resJson.data?.user || resJson.user;
+
+      if (!token) {
+        setErrorMessage("Respons autentikasi tidak menyertakan token.");
+        setIsLoading(false);
         return;
+      }
+
+      localStorage.setItem("token", token);
+      localStorage.setItem("nexum_token", token);
+      if (user) {
+        localStorage.setItem("user", JSON.stringify(user));
+      }
+
+      setIsLoading(false);
+
+      if (user?.role === "ADMIN" || loginRole === "admin") {
+        if (onAdminLogin) return onAdminLogin(user);
+      }
+
+      if (onLoginSuccess) return onLoginSuccess(user);
+    } catch (err) {
+      if (err?.name === "AbortError") {
+        setErrorMessage("Waktu permintaan habis. Silakan coba lagi.");
+      } else {
+        setErrorMessage("Tidak dapat terhubung ke server autentikasi.");
       }
       setIsLoading(false);
-      setErrorMessage("Email atau kata sandi tidak cocok. Silakan periksa kembali.");
-      return;
     }
-
-    if (handleLocalFallback()) {
-      return;
-    }
-
-    setIsLoading(false);
-    setErrorMessage("Email atau kata sandi tidak cocok. Silakan periksa kembali.");
-  };
-
-  const handleAutoFillAdmin = () => {
-    setLoginRole("admin");
-    setEmail(adminEmail || "daffarazan616@students.unnes.ac.id");
-    setPassword(adminPassword || "Orbit!Kopi72#Langit9Biru");
-    setErrorMessage("");
-  };
-
-  const handleAutoFillUmkm = () => {
-    setLoginRole("umkm");
-    setEmail("daffazen1@gmail.com");
-    setPassword("Password123!");
-    setErrorMessage("");
   };
 
   const handleGoogleLogin = () => {
-    alert("Mengarahkan ke Google Bisnis OAuth...");
+    window.location.href = "/api/auth/google";
   };
 
   const handleSSOLogin = () => {
-    alert("Mengarahkan ke SSO Inkubator...");
+    window.location.href = "/api/auth/sso";
   };
 
   return (
@@ -231,7 +115,6 @@ export default function LoginPage({
             NEXUM
           </h1>
         </div>
-        {/* Dotted border separator */}
         <div className="w-full border-b border-dashed border-sky-300"></div>
       </header>
 
@@ -314,45 +197,6 @@ export default function LoginPage({
                 </p>
               </div>
 
-              {/* Admin Quick Credentials Pill */}
-              {loginRole === "admin" && (
-                <div className="mb-5 p-3 bg-amber-50/70 border border-amber-200/80 rounded-xl text-[11px] text-amber-900 flex items-center justify-between gap-2">
-                  <div>
-                    <span className="font-bold">Kredensial Default Admin:</span>
-                    <div className="font-mono text-[10px] text-amber-800">
-                      {adminEmail || "daffarazan616@students.unnes.ac.id"} /{" "}
-                      {adminPassword || "Orbit!Kopi72#Langit9Biru"}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleAutoFillAdmin}
-                    className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-[10px] shrink-0 transition-colors shadow-xs"
-                  >
-                    Isi Otomatis
-                  </button>
-                </div>
-              )}
-
-              {/* UMKM Quick Credentials Pill */}
-              {loginRole === "umkm" && (
-                <div className="mb-5 p-3 bg-blue-50/70 border border-blue-200/80 rounded-xl text-[11px] text-blue-900 flex items-center justify-between gap-2">
-                  <div>
-                    <span className="font-bold">Akun Terdaftar (Data Warung Kopi):</span>
-                    <div className="font-mono text-[10px] text-blue-800">
-                      daffazen1@gmail.com / Password123!
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleAutoFillUmkm}
-                    className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-[10px] shrink-0 transition-colors shadow-xs"
-                  >
-                    Isi Otomatis
-                  </button>
-                </div>
-              )}
-
               {/* Error Message Alert */}
               {errorMessage && (
                 <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-600 text-xs rounded-lg">
@@ -378,14 +222,10 @@ export default function LoginPage({
                     </div>
                     <input
                       id="email"
-                      type="text"
+                      type="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder={
-                        loginRole === "admin"
-                          ? (adminEmail || "daffarazan616@students.unnes.ac.id")
-                          : "nama@usaha.com"
-                      }
+                      placeholder="Masukkan email terdaftar"
                       required
                       className="w-full bg-transparent py-2.5 px-2 text-xs sm:text-sm text-slate-800 placeholder-slate-400 outline-none rounded-lg"
                     />
@@ -409,7 +249,7 @@ export default function LoginPage({
                       type={showPassword ? "text" : "password"}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••••••"
+                      placeholder="Masukkan kata sandi"
                       required
                       className="w-full bg-transparent py-2.5 px-2 text-xs sm:text-sm text-slate-800 placeholder-slate-400 outline-none rounded-lg"
                     />
@@ -490,7 +330,6 @@ export default function LoginPage({
               {/* SSO Section only for UMKM */}
               {loginRole === "umkm" && (
                 <>
-                  {/* Divider: ATAU METODE RESMI */}
                   <div className="relative my-6 text-center">
                     <div
                       className="absolute inset-0 flex items-center"
@@ -505,7 +344,6 @@ export default function LoginPage({
                     </div>
                   </div>
 
-                  {/* Social / SSO Buttons */}
                   <div className="grid grid-cols-2 gap-3">
                     <button
                       type="button"
@@ -579,7 +417,6 @@ export default function LoginPage({
 
       {/* Bottom Footer */}
       <footer className="w-full">
-        {/* Dotted border separator */}
         <div className="w-full border-t border-dashed border-sky-300"></div>
 
         <div className="py-4 px-4 text-center">

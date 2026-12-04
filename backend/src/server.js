@@ -1,13 +1,15 @@
 require("dotenv").config();
 const express = require("express");
+
+const app = express();
+const PORT = process.env.PORT || 5000;
+app.set("trust proxy", 1)
+
 const helmet = require("helmet");
 const cors = require("cors");
 
 const { apiLimiter, sanitizeInput } = require("./middlewares/security.middleware");
 const apiRoutes = require("./routes");
-
-const app = express();
-const PORT = process.env.PORT || 5000;
 
 // ----------------------------------------------------------------------------
 // 1. PUSTAKA HELMET: KEAMANAN HTTPS & HEADER HTTP KETAT
@@ -50,6 +52,7 @@ const allowedOrigins = [
   "http://localhost:5173",
   "http://127.0.0.1:5173",
   "http://localhost:3000",
+  "http://20.205.137.139",
   process.env.FRONTEND_URL,
 ].filter(Boolean);
 

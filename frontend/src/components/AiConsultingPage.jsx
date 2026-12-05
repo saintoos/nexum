@@ -532,7 +532,7 @@ export default function AiConsultingPage({ onLogout, onNavigate }) {
     const userMsg = {
       id: Date.now(),
       sender: "user",
-      name: "Siti Rahma",
+      name: "Anda",
       time: nowStr,
       text: query,
       attachment: currentAttachment ? {
